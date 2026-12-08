@@ -106,20 +106,27 @@ struct MountInfo {
 }
 
 /// `path` tam olarak bir bağlama noktasıysa bilgilerini döndürür.
+/// statfs(path) kullanılmaz: hard NFS bağlamasında sunucu yanıt vermezken statfs süresiz bekler ve
+/// ayırma isteğini de kilitler. getmntinfo(MNT_NOWAIT) çekirdeğin bağlama tablosunu sunucuya sormadan okur.
 func mountInfo(at path: String) -> MountInfo? {
-    var fs = statfs()
-    guard statfs(path, &fs) == 0 else { return nil }
-    let onName = withUnsafePointer(to: &fs.f_mntonname) {
-        $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+    var list: UnsafeMutablePointer<statfs>?
+    let count = Int(getmntinfo(&list, MNT_NOWAIT))
+    guard count > 0, let entries = list else { return nil }
+    for i in 0..<count {
+        var fs = entries[i]
+        let onName = withUnsafePointer(to: &fs.f_mntonname) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+        }
+        guard onName == path else { continue }
+        let type = withUnsafePointer(to: &fs.f_fstypename) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(MFSTYPENAMELEN)) { String(cString: $0) }
+        }
+        let from = withUnsafePointer(to: &fs.f_mntfromname) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+        }
+        return MountInfo(fsType: type, from: from)
     }
-    guard onName == path else { return nil }
-    let type = withUnsafePointer(to: &fs.f_fstypename) {
-        $0.withMemoryRebound(to: CChar.self, capacity: Int(MFSTYPENAMELEN)) { String(cString: $0) }
-    }
-    let from = withUnsafePointer(to: &fs.f_mntfromname) {
-        $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
-    }
-    return MountInfo(fsType: type, from: from)
+    return nil
 }
 
 func isOurNFSMount(_ info: MountInfo) -> Bool {
@@ -174,11 +181,14 @@ func removeMountDirectoryIfEmpty(_ path: String) {
             }
         }
 
-        // soft+intr: rclone yeniden başlatılırken kısa kesintiler hata yerine yeniden denemeyle atlatılır,
-        // sunucu tamamen düşerse Finder sonsuza kadar kilitlenmez.
+        // hard+intr: NFS sunucusu her zaman yerel rclone'dur. Uzak sunucu yavaşladığında rclone birkaç saniye
+        // yanıt veremeyebilir; soft bağlamada macOS (KernelEventAgent) bunu "yanıt vermeyen sunucu" sayıp birimi
+        // ~30 sn içinde zorla ayırıyordu. hard bağlamada istek beklenir ve rclone yanıt verince kaldığı yerden
+        // sürer; rclone çökerse denetçi aynı portla yeniden başlatır (tutamaçlar diskte). Kullanıcı yine de
+        // birimi her an çıkarabilir: ayırma yolu (mountInfo + umount -f) sunucuya istek göndermez.
         let options = [
             "vers=3", "tcp", "port=\(port)", "mountport=\(port)",
-            "resvport", "locallocks", "soft", "intr", "timeo=50", "retrans=6",
+            "resvport", "locallocks", "hard", "intr", "timeo=50",
             "nonegnamecache",
         ].joined(separator: ",")
         let result = run("/sbin/mount_nfs", ["-o", options, "127.0.0.1:/", mountPoint], timeout: 30)

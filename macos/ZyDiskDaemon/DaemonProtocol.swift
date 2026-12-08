@@ -3,7 +3,7 @@ import Foundation
 /// Uygulama ile root yetkili yardımcı servis (daemon) arasındaki XPC sözleşmesi.
 /// Protokol değiştiğinde `ZyDiskDaemonVersion` artırılmalı; uygulama sürüm uyuşmazlığında
 /// servisi otomatik günceller.
-let ZyDiskDaemonVersion = "2.0.0"
+let ZyDiskDaemonVersion = "2.1.0"
 let ZyDiskDaemonLabel = "com.conaksoft.zydisk.daemon"
 let ZyDiskAppIdentifier = "com.conaksoft.zydisk"
 
