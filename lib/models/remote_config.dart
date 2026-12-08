@@ -54,6 +54,11 @@ class RemoteConfig {
   String? keyFilePath;
   /// Uygulama açılışında otomatik bağlansın mı?
   bool autoMount;
+
+  /// FTPS'te sunucunun kendi imzaladığı (veya zinciri doğrulanamayan) sertifikasına izin ver.
+  /// Trafik yine şifrelenir, ancak sunucunun kimliği doğrulanmaz; araya girme saldırısına
+  /// karşı koruma sağlamaz. Düz FTP'ye göre yine de daha iyidir (orada şifreleme de yoktur).
+  bool allowInsecureTls;
   // password is stored in keychain — not here
   bool isMounted;
   String? mountPoint;
@@ -69,6 +74,7 @@ class RemoteConfig {
     this.authMethod = AuthMethod.password,
     this.keyFilePath,
     this.autoMount = false,
+    this.allowInsecureTls = false,
     this.isMounted = false,
     this.mountPoint,
   });
@@ -103,6 +109,7 @@ class RemoteConfig {
       ),
       keyFilePath: json['keyFilePath'] as String?,
       autoMount: json['autoMount'] as bool? ?? false,
+      allowInsecureTls: json['allowInsecureTls'] as bool? ?? false,
       isMounted: false,
     );
   }
@@ -118,6 +125,7 @@ class RemoteConfig {
         'authMethod': authMethod.name,
         'keyFilePath': keyFilePath,
         'autoMount': autoMount,
+        'allowInsecureTls': allowInsecureTls,
       };
 
   RemoteConfig copyWith({
@@ -130,6 +138,7 @@ class RemoteConfig {
     AuthMethod? authMethod,
     String? keyFilePath,
     bool? autoMount,
+    bool? allowInsecureTls,
     bool? isMounted,
     String? mountPoint,
   }) {
@@ -144,6 +153,7 @@ class RemoteConfig {
       authMethod: authMethod ?? this.authMethod,
       keyFilePath: keyFilePath ?? this.keyFilePath,
       autoMount: autoMount ?? this.autoMount,
+      allowInsecureTls: allowInsecureTls ?? this.allowInsecureTls,
       isMounted: isMounted ?? this.isMounted,
       mountPoint: mountPoint ?? this.mountPoint,
     );

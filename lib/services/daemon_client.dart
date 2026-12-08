@@ -151,8 +151,32 @@ done
     return File('/Library/LaunchDaemons/$_label.plist').exists();
   }
 
-  static Future<void> mount({required int port, required String mountPoint}) async {
-    await channel.invokeMethod('mount', {'port': port, 'mountPoint': mountPoint});
+  /// NFS birimini bağlar. [timeoDs] (desisaniye) ve [retrans] ölçülen yanıt süresinden türetilir;
+  /// [noBrowse] birimi Finder kenar çubuğundan gizler.
+  static Future<void> mount({
+    required int port,
+    required String mountPoint,
+    int timeoDs = 600,
+    int retrans = 3,
+    bool noBrowse = false,
+  }) async {
+    await channel.invokeMethod('mount', {
+      'port': port,
+      'mountPoint': mountPoint,
+      'timeoDs': timeoDs,
+      'retrans': retrans,
+      'noBrowse': noBrowse,
+    });
+  }
+
+  /// Bağlı birimde Spotlight dizinlemesini açar/kapatır. Hata olursa mesajı döndürür.
+  static Future<String?> setSpotlightIndexing({required String mountPoint, required bool enabled}) async {
+    try {
+      await channel.invokeMethod('setSpotlightIndexing', {'mountPoint': mountPoint, 'enabled': enabled});
+      return null;
+    } catch (e) {
+      return e is PlatformException ? (e.message ?? e.code) : e.toString();
+    }
   }
 
   static Future<void> unmount({required String mountPoint, bool force = true}) async {

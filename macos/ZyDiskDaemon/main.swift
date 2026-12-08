@@ -148,7 +148,8 @@ func removeMountDirectoryIfEmpty(_ path: String) {
         reply(ZyDiskDaemonVersion)
     }
 
-    func mountNFS(port: Int, mountPoint: String, withReply reply: @escaping (Bool, String?) -> Void) {
+    func mountNFS(port: Int, mountPoint: String, timeoDs: Int, retrans: Int, noBrowse: Bool,
+                  withReply reply: @escaping (Bool, String?) -> Void) {
         guard isValidMountPoint(mountPoint) else {
             reply(false, "Geçersiz bağlama noktası: \(mountPoint)"); return
         }
@@ -186,11 +187,19 @@ func removeMountDirectoryIfEmpty(_ path: String) {
         // ~30 sn içinde zorla ayırıyordu. hard bağlamada istek beklenir ve rclone yanıt verince kaldığı yerden
         // sürer; rclone çökerse denetçi aynı portla yeniden başlatır (tutamaçlar diskte). Kullanıcı yine de
         // birimi her an çıkarabilir: ayırma yolu (mountInfo + umount -f) sunucuya istek göndermez.
-        let options = [
+        //
+        // timeo/retrans uygulamadan gelir: sabit 50 (5 sn) yerine sunucunun ölçülen p95 yanıt süresine
+        // göre verilir, böylece yavaş bir FTP işlemi birimi "yanıt vermiyor" diye düşürmez.
+        let safeTimeo = min(max(timeoDs, 50), 1800)
+        let safeRetrans = min(max(retrans, 1), 10)
+        var optionList = [
             "vers=3", "tcp", "port=\(port)", "mountport=\(port)",
-            "resvport", "locallocks", "hard", "intr", "timeo=50",
+            "resvport", "locallocks", "hard", "intr",
+            "timeo=\(safeTimeo)", "retrans=\(safeRetrans)",
             "nonegnamecache",
-        ].joined(separator: ",")
+        ]
+        if noBrowse { optionList.append("nobrowse") }
+        let options = optionList.joined(separator: ",")
         let result = run("/sbin/mount_nfs", ["-o", options, "127.0.0.1:/", mountPoint], timeout: 30)
         if !result.ok {
             removeMountDirectoryIfEmpty(mountPoint)
@@ -226,6 +235,23 @@ func removeMountDirectoryIfEmpty(_ path: String) {
             reply(true, nil)
         } else {
             reply(false, last.output.isEmpty ? "Birim meşgul; açık dosyaları kapatıp tekrar deneyin." : last.output)
+        }
+    }
+
+    /// Birimde Spotlight dizinlemesini açar/kapatır. Kapatıldığında Finder/Spotlight birimi
+    /// sürekli taramaz; uzak sunucuya giden gereksiz listeleme yükü ortadan kalkar.
+    func setSpotlightIndexing(enabled: Bool, mountPoint: String, withReply reply: @escaping (Bool, String?) -> Void) {
+        guard isValidMountPoint(mountPoint) else {
+            reply(false, "Geçersiz bağlama noktası: \(mountPoint)"); return
+        }
+        guard let info = mountInfo(at: mountPoint), isOurNFSMount(info) else {
+            reply(false, "\(mountPoint) ZyDisk tarafından bağlanmamış."); return
+        }
+        let result = run("/usr/bin/mdutil", ["-i", enabled ? "on" : "off", mountPoint], timeout: 15)
+        if result.ok {
+            reply(true, nil)
+        } else {
+            reply(false, result.output.isEmpty ? "mdutil başarısız (\(result.status))" : result.output)
         }
     }
 

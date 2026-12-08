@@ -27,8 +27,12 @@ class AppDelegate: FlutterAppDelegate {
                 guard let port = args["port"] as? Int, let mountPoint = args["mountPoint"] as? String else {
                     result(FlutterError(code: "INVALID_ARGS", message: "port/mountPoint eksik", details: nil)); return
                 }
+                let timeoDs = args["timeoDs"] as? Int ?? 600
+                let retrans = args["retrans"] as? Int ?? 3
+                let noBrowse = args["noBrowse"] as? Bool ?? false
                 self.callDaemon(result: result, timeout: 40) { proxy, reply in
-                    proxy.mountNFS(port: port, mountPoint: mountPoint, withReply: reply)
+                    proxy.mountNFS(port: port, mountPoint: mountPoint, timeoDs: timeoDs,
+                                   retrans: retrans, noBrowse: noBrowse, withReply: reply)
                 }
             case "unmount":
                 guard let mountPoint = args["mountPoint"] as? String else {
@@ -37,6 +41,14 @@ class AppDelegate: FlutterAppDelegate {
                 let force = args["force"] as? Bool ?? true
                 self.callDaemon(result: result, timeout: 60) { proxy, reply in
                     proxy.unmount(mountPoint: mountPoint, force: force, withReply: reply)
+                }
+            case "setSpotlightIndexing":
+                guard let mountPoint = args["mountPoint"] as? String else {
+                    result(FlutterError(code: "INVALID_ARGS", message: "mountPoint eksik", details: nil)); return
+                }
+                let enabled = args["enabled"] as? Bool ?? true
+                self.callDaemon(result: result, timeout: 25) { proxy, reply in
+                    proxy.setSpotlightIndexing(enabled: enabled, mountPoint: mountPoint, withReply: reply)
                 }
             case "updateDaemon":
                 let path = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/ZyDiskDaemon").path

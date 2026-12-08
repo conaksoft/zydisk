@@ -596,7 +596,13 @@ class _RemoteCardState extends State<_RemoteCard> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          _StatusPill(config: config, busy: busy, stats: stats),
+                          _StatusPill(
+                            config: config,
+                            busy: busy,
+                            stats: stats,
+                            health: session.healthFor(config.id),
+                            tuning: session.tuningSummary(config.id),
+                          ),
                           if (config.autoMount) ...[
                             const SizedBox(width: 6),
                             const Tooltip(
@@ -677,8 +683,16 @@ class _StatusPill extends StatelessWidget {
   final RemoteConfig config;
   final String? busy;
   final TransferStats stats;
+  final MountHealth health;
+  final String? tuning;
 
-  const _StatusPill({required this.config, required this.busy, required this.stats});
+  const _StatusPill({
+    required this.config,
+    required this.busy,
+    required this.stats,
+    this.health = MountHealth.ok,
+    this.tuning,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -690,6 +704,14 @@ class _StatusPill extends StatelessWidget {
       color = AppTheme.accent;
       label = busy!;
       leading = const SizedBox(width: 9, height: 9, child: CircularProgressIndicator(strokeWidth: 1.5, color: AppTheme.accent));
+    } else if (config.isMounted && health == MountHealth.degraded) {
+      color = AppTheme.warning;
+      label = 'Yanıt vermiyor';
+      leading = const Icon(Icons.warning_amber_rounded, size: 12, color: AppTheme.warning);
+    } else if (config.isMounted && health == MountHealth.recovering) {
+      color = AppTheme.warning;
+      label = 'Toparlanıyor…';
+      leading = const SizedBox(width: 9, height: 9, child: CircularProgressIndicator(strokeWidth: 1.5, color: AppTheme.warning));
     } else if (!stats.idle) {
       color = AppTheme.accent;
       final speed = stats.speed > 0 ? ' · ${formatSpeed(stats.speed)}' : '';
@@ -703,7 +725,9 @@ class _StatusPill extends StatelessWidget {
       label = 'Bağlı değil';
     }
 
-    return Container(
+    return Tooltip(
+      message: tuning == null || !config.isMounted ? label : '$label\n$tuning',
+      child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
@@ -717,6 +741,7 @@ class _StatusPill extends StatelessWidget {
           const SizedBox(width: 5),
           Text(label, style: AppTheme.text(11, weight: FontWeight.w500, color: color)),
         ],
+      ),
       ),
     );
   }

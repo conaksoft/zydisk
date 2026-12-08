@@ -102,6 +102,9 @@ class _ZyDiskAppState extends State<ZyDiskApp> with WindowListener {
     final session = context.read<SessionManager>();
     await settings.load();
     session.cleanAppleDouble = settings.cleanAppleDouble;
+    session.disableSpotlight = settings.disableSpotlightOnMounts;
+    session.noBrowse = settings.hideFromFinderSidebar;
+    session.watchdogRecovery = settings.watchdogRecovery;
     await session.load(onPasswordRequested: promptPasswordFromAnywhere);
   }
 

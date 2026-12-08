@@ -22,6 +22,7 @@ ZyDisk uses the proven [rclone](https://rclone.org) engine and macOS's built-in 
 - **No repeated password prompts:** A small background helper is installed once with your approval. After that, connecting and ejecting never ask for your Mac password.
 - **Touch ID:** Revealing a saved password or resetting the app is confirmed with Touch ID, or your Mac password on Macs without Touch ID.
 - **No `._` clutter on your server:** macOS writes hidden AppleDouble (`._file`) and `.DS_Store` files to network drives. ZyDisk removes them from the server as they are uploaded (can be turned off in Settings), and can sweep existing ones on request.
+- **Self-tuning connections:** ZyDisk measures each server when you connect — round-trip time, server type and how many connections it comfortably handles — and starts conservatively, then raises throughput only while transfers stay clean. If a server stops responding, the drive is marked in the menu bar and ZyDisk can recover it automatically (optional, off by default).
 - **Uninterrupted mounts:** If the engine stops unexpectedly, it restarts within seconds and Finder keeps working. Drives stay mounted across app restarts, and pending uploads finish before a drive is fully released.
 - **Credentials stay secure:** Passwords are kept in the macOS Keychain, never written to configuration files in plain text and never visible in the process list.
 - **Find drives quickly:** Search, filter by status or protocol, sort, and group by protocol, status or server.

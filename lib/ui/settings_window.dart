@@ -206,6 +206,46 @@ class _SettingsWindowState extends State<SettingsWindow> {
                         },
                       ),
                     ]),
+                    _Group(title: 'Performans', children: [
+                      _SwitchTile(
+                        icon: Icons.search_off_rounded,
+                        title: 'Bağlanan sürücülerde Spotlight dizinlemesini kapat',
+                        subtitle: 'Spotlight uzak diski sürekli tarar ve sunucuya gereksiz listeleme yükü bindirir. '
+                            'Kapalıyken sürücü içinde Spotlight araması çalışmaz.',
+                        value: settings.disableSpotlightOnMounts,
+                        onChanged: (v) {
+                          settings.setDisableSpotlightOnMounts(v);
+                          context.read<SessionManager>().disableSpotlight = v;
+                        },
+                      ),
+                      _SwitchTile(
+                        icon: Icons.visibility_off_rounded,
+                        title: 'Finder kenar çubuğunda gösterme',
+                        subtitle: 'NFS "nobrowse" seçeneği: birim masaüstünde ve kenar çubuğunda görünmez, '
+                            'Finder arka planda taramaz. Sürücüye ZyDisk penceresinden ve /Volumes üzerinden '
+                            'erişmeye devam edersiniz. Bağlıyken değiştirmek için yeniden bağlayın.',
+                        value: settings.hideFromFinderSidebar,
+                        onChanged: (v) {
+                          settings.setHideFromFinderSidebar(v);
+                          context.read<SessionManager>().noBrowse = v;
+                        },
+                      ),
+                    ]),
+                    _Group(title: 'Bağlantı Kurtarma', children: [
+                      _SwitchTile(
+                        icon: Icons.healing_rounded,
+                        title: 'Takılan bağlantıyı otomatik toparla',
+                        subtitle: 'Sunucu yanıt vermeyi kesince ZyDisk arka plandaki aktarım motorunu '
+                            'yeniden başlatır ve düşen sürücüyü geri bağlar. Yeniden başlatmak o sırada '
+                            'açık olan dosyaları koparır; kapalıyken ZyDisk yalnızca durumu gösterir ve '
+                            'günlüğe yazar.',
+                        value: settings.watchdogRecovery,
+                        onChanged: (v) {
+                          settings.setWatchdogRecovery(v);
+                          context.read<SessionManager>().watchdogRecovery = v;
+                        },
+                      ),
+                    ]),
                     _Group(title: 'Güvenlik', children: [
                       _SwitchTile(
                         icon: Icons.fingerprint_rounded,

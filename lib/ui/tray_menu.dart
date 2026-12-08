@@ -1,5 +1,6 @@
 import 'package:tray_manager/tray_manager.dart';
 import '../models/remote_config.dart';
+import '../services/mounter.dart';
 import '../services/session_manager.dart';
 
 /// Menü çubuğu simgesi: sürücüleri pencere açmadan bağlayıp ayırmayı sağlar.
@@ -31,7 +32,8 @@ class TrayMenuManager with TrayListener {
     final remotes = session.remotes;
     // Yalnızca menüde görünen bilgiler değiştiyse yeniden kur (istatistik güncellemeleri sık gelir).
     final signature = [
-      for (final r in remotes) '${r.id}:${r.name}:${r.isMounted}:${session.isLoading(r.id)}',
+      for (final r in remotes)
+        '${r.id}:${r.name}:${r.isMounted}:${session.isLoading(r.id)}:${session.healthFor(r.id).name}',
       'p${session.pendingUploadsTotal > 0}',
     ].join('|');
     if (!force && signature == _lastSignature) return;
@@ -39,10 +41,15 @@ class TrayMenuManager with TrayListener {
 
     final items = <MenuItem>[];
     final mounted = remotes.where((r) => r.isMounted).length;
+    final unhealthy = remotes
+        .where((r) => r.isMounted && session.healthFor(r.id) != MountHealth.ok)
+        .length;
 
     items.add(MenuItem(
       key: 'title',
-      label: mounted > 0 ? 'ZyDisk — $mounted sürücü bağlı' : 'ZyDisk',
+      label: unhealthy > 0
+          ? 'ZyDisk — ⚠︎ $unhealthy sürücü yanıt vermiyor'
+          : (mounted > 0 ? 'ZyDisk — $mounted sürücü bağlı' : 'ZyDisk'),
       disabled: true,
     ));
     if (session.pendingUploadsTotal > 0) {
@@ -55,9 +62,18 @@ class TrayMenuManager with TrayListener {
     } else {
       for (final r in remotes) {
         final loading = session.isLoading(r.id);
+        final health = session.healthFor(r.id);
+        final String label;
+        if (loading) {
+          label = '${r.name}  (${session.busyLabel(r.id)})';
+        } else if (r.isMounted && health != MountHealth.ok) {
+          label = '${r.name}  ·  ⚠︎ ${health.label}';
+        } else {
+          label = '${r.name}  ·  ${r.type.label}';
+        }
         items.add(MenuItem.checkbox(
           key: 'remote_${r.id}',
-          label: loading ? '${r.name}  (${session.busyLabel(r.id)})' : '${r.name}  ·  ${r.type.label}',
+          label: label,
           checked: r.isMounted,
           disabled: loading,
         ));
