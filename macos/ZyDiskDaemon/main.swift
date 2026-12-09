@@ -106,27 +106,20 @@ struct MountInfo {
 }
 
 /// `path` tam olarak bir bağlama noktasıysa bilgilerini döndürür.
-/// statfs(path) kullanılmaz: hard NFS bağlamasında sunucu yanıt vermezken statfs süresiz bekler ve
-/// ayırma isteğini de kilitler. getmntinfo(MNT_NOWAIT) çekirdeğin bağlama tablosunu sunucuya sormadan okur.
 func mountInfo(at path: String) -> MountInfo? {
-    var list: UnsafeMutablePointer<statfs>?
-    let count = Int(getmntinfo(&list, MNT_NOWAIT))
-    guard count > 0, let entries = list else { return nil }
-    for i in 0..<count {
-        var fs = entries[i]
-        let onName = withUnsafePointer(to: &fs.f_mntonname) {
-            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
-        }
-        guard onName == path else { continue }
-        let type = withUnsafePointer(to: &fs.f_fstypename) {
-            $0.withMemoryRebound(to: CChar.self, capacity: Int(MFSTYPENAMELEN)) { String(cString: $0) }
-        }
-        let from = withUnsafePointer(to: &fs.f_mntfromname) {
-            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
-        }
-        return MountInfo(fsType: type, from: from)
+    var fs = statfs()
+    guard statfs(path, &fs) == 0 else { return nil }
+    let onName = withUnsafePointer(to: &fs.f_mntonname) {
+        $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
     }
-    return nil
+    guard onName == path else { return nil }
+    let type = withUnsafePointer(to: &fs.f_fstypename) {
+        $0.withMemoryRebound(to: CChar.self, capacity: Int(MFSTYPENAMELEN)) { String(cString: $0) }
+    }
+    let from = withUnsafePointer(to: &fs.f_mntfromname) {
+        $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+    }
+    return MountInfo(fsType: type, from: from)
 }
 
 func isOurNFSMount(_ info: MountInfo) -> Bool {
@@ -148,8 +141,7 @@ func removeMountDirectoryIfEmpty(_ path: String) {
         reply(ZyDiskDaemonVersion)
     }
 
-    func mountNFS(port: Int, mountPoint: String, timeoDs: Int, retrans: Int, noBrowse: Bool,
-                  withReply reply: @escaping (Bool, String?) -> Void) {
+    func mountNFS(port: Int, mountPoint: String, withReply reply: @escaping (Bool, String?) -> Void) {
         guard isValidMountPoint(mountPoint) else {
             reply(false, "Geçersiz bağlama noktası: \(mountPoint)"); return
         }
@@ -182,24 +174,13 @@ func removeMountDirectoryIfEmpty(_ path: String) {
             }
         }
 
-        // hard+intr: NFS sunucusu her zaman yerel rclone'dur. Uzak sunucu yavaşladığında rclone birkaç saniye
-        // yanıt veremeyebilir; soft bağlamada macOS (KernelEventAgent) bunu "yanıt vermeyen sunucu" sayıp birimi
-        // ~30 sn içinde zorla ayırıyordu. hard bağlamada istek beklenir ve rclone yanıt verince kaldığı yerden
-        // sürer; rclone çökerse denetçi aynı portla yeniden başlatır (tutamaçlar diskte). Kullanıcı yine de
-        // birimi her an çıkarabilir: ayırma yolu (mountInfo + umount -f) sunucuya istek göndermez.
-        //
-        // timeo/retrans uygulamadan gelir: sabit 50 (5 sn) yerine sunucunun ölçülen p95 yanıt süresine
-        // göre verilir, böylece yavaş bir FTP işlemi birimi "yanıt vermiyor" diye düşürmez.
-        let safeTimeo = min(max(timeoDs, 50), 1800)
-        let safeRetrans = min(max(retrans, 1), 10)
-        var optionList = [
+        // soft+intr: rclone yeniden başlatılırken kısa kesintiler hata yerine yeniden denemeyle atlatılır,
+        // sunucu tamamen düşerse Finder sonsuza kadar kilitlenmez.
+        let options = [
             "vers=3", "tcp", "port=\(port)", "mountport=\(port)",
-            "resvport", "locallocks", "hard", "intr",
-            "timeo=\(safeTimeo)", "retrans=\(safeRetrans)",
+            "resvport", "locallocks", "soft", "intr", "timeo=50", "retrans=6",
             "nonegnamecache",
-        ]
-        if noBrowse { optionList.append("nobrowse") }
-        let options = optionList.joined(separator: ",")
+        ].joined(separator: ",")
         let result = run("/sbin/mount_nfs", ["-o", options, "127.0.0.1:/", mountPoint], timeout: 30)
         if !result.ok {
             removeMountDirectoryIfEmpty(mountPoint)
@@ -235,23 +216,6 @@ func removeMountDirectoryIfEmpty(_ path: String) {
             reply(true, nil)
         } else {
             reply(false, last.output.isEmpty ? "Birim meşgul; açık dosyaları kapatıp tekrar deneyin." : last.output)
-        }
-    }
-
-    /// Birimde Spotlight dizinlemesini açar/kapatır. Kapatıldığında Finder/Spotlight birimi
-    /// sürekli taramaz; uzak sunucuya giden gereksiz listeleme yükü ortadan kalkar.
-    func setSpotlightIndexing(enabled: Bool, mountPoint: String, withReply reply: @escaping (Bool, String?) -> Void) {
-        guard isValidMountPoint(mountPoint) else {
-            reply(false, "Geçersiz bağlama noktası: \(mountPoint)"); return
-        }
-        guard let info = mountInfo(at: mountPoint), isOurNFSMount(info) else {
-            reply(false, "\(mountPoint) ZyDisk tarafından bağlanmamış."); return
-        }
-        let result = run("/usr/bin/mdutil", ["-i", enabled ? "on" : "off", mountPoint], timeout: 15)
-        if result.ok {
-            reply(true, nil)
-        } else {
-            reply(false, result.output.isEmpty ? "mdutil başarısız (\(result.status))" : result.output)
         }
     }
 

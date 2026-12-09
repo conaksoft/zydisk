@@ -35,7 +35,6 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   RemoteType _type = RemoteType.sftp;
   AuthMethod _authMethod = AuthMethod.password;
   bool _autoMount = false;
-  bool _allowInsecureTls = false;
   bool _showPassword = false;
   bool _saving = false;
   bool _testing = false;
@@ -59,7 +58,6 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
       _type = e.type;
       _authMethod = e.authMethod;
       _autoMount = e.autoMount;
-      _allowInsecureTls = e.allowInsecureTls;
     }
   }
 
@@ -108,7 +106,6 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
       authMethod: _authMethod,
       keyFilePath: _authMethod == AuthMethod.keyFile ? _keyFileCtrl.text.trim() : null,
       autoMount: _autoMount,
-      allowInsecureTls: _allowInsecureTls,
       isMounted: widget.existing?.isMounted ?? false,
       mountPoint: widget.existing?.mountPoint,
     );
@@ -444,49 +441,22 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   }
 
   Widget _buildOptions() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _checkbox(
-          value: _autoMount,
-          onChanged: (v) => setState(() => _autoMount = v),
-          title: 'Açılışta otomatik bağlan',
-          subtitle: 'ZyDisk başladığında bu sürücü kendiliğinden bağlanır.',
-        ),
-        if (_type == RemoteType.ftps)
-          _checkbox(
-            value: _allowInsecureTls,
-            onChanged: (v) => setState(() => _allowInsecureTls = v),
-            title: 'Kendi imzalı sertifikaya izin ver',
-            subtitle: 'Barındırma panelleriyle kurulan FTPS sunucuları çoğu zaman kendi imzaladığı '
-                'sertifikayı kullanır. İşaretlenirse bağlantı yine şifrelenir, ancak sunucunun '
-                'kimliği doğrulanmaz.',
-          ),
-      ],
-    );
-  }
-
-  Widget _checkbox({
-    required bool value,
-    required ValueChanged<bool> onChanged,
-    required String title,
-    required String subtitle,
-  }) {
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: () => onChanged(!value),
+      onTap: () => setState(() => _autoMount = !_autoMount),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
           children: [
-            Checkbox(value: value, onChanged: (v) => onChanged(v ?? false)),
+            Checkbox(value: _autoMount, onChanged: (v) => setState(() => _autoMount = v ?? false)),
             const SizedBox(width: 4),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: AppTheme.text(13, weight: FontWeight.w500)),
-                  Text(subtitle, style: AppTheme.text(12, color: AppTheme.textMuted)),
+                  Text('Açılışta otomatik bağlan', style: AppTheme.text(13, weight: FontWeight.w500)),
+                  Text('ZyDisk başladığında bu sürücü kendiliğinden bağlanır.',
+                      style: AppTheme.text(12, color: AppTheme.textMuted)),
                 ],
               ),
             ),

@@ -9,11 +9,7 @@ import 'mounter.dart';
 /// rclone sürecinin ortam değişkenlerine verilir. Böylece diskte parola kalmaz ve uzak yeniden
 /// adlandırıldığında eski bölümler birikmez.
 class ConfigBuilder {
-  /// [ftpConcurrency] verilirse FTP arka ucunun toplam bağlantı havuzu bu değerle sınırlanır.
-  /// rclone havuz dolduğunda yeni bağlantı açmak yerine bekler; sunucunun IP başına bağlantı
-  /// sınırına çarpıp veri bağlantılarının zaman aşımına düşmesi böyle engellenir.
-  static Future<Map<String, String>> buildEnvironment(RemoteConfig config, String? password,
-      {int? ftpConcurrency}) async {
+  static Future<Map<String, String>> buildEnvironment(RemoteConfig config, String? password) async {
     final prefix = 'RCLONE_CONFIG_${config.rcloneName.toUpperCase()}_';
     final opts = <String, String>{};
 
@@ -39,22 +35,13 @@ class ConfigBuilder {
         opts['host'] = config.host;
         opts['user'] = config.user;
         opts['port'] = '${config.port}';
-        opts['concurrency'] = '${(ftpConcurrency ?? 2).clamp(1, 16)}';
-        // Boşta kalan veri bağlantısı havuzda çürümesin: takılan bağlantı burada kapanır.
-        opts['idle_timeout'] = '30s';
-        opts['close_timeout'] = '30s';
+        opts['concurrency'] = '4';
         if (config.type == RemoteType.ftps) {
           // 990 = implicit TLS, diğer portlar explicit (AUTH TLS).
           if (config.port == 990) {
             opts['tls'] = 'true';
           } else {
             opts['explicit_tls'] = 'true';
-          }
-          // Çoğu barındırma paneli (aaPanel, Plesk…) pure-ftpd'yi kendi imzaladığı bir
-          // sertifikayla kurar; zincir doğrulanamaz. Kullanıcı açıkça izin verdiyse
-          // doğrulamayı atla: trafik yine şifrelidir, kimlik doğrulaması yapılmaz.
-          if (config.allowInsecureTls) {
-            opts['no_check_certificate'] = 'true';
           }
         }
         if (password != null) {

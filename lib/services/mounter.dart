@@ -8,34 +8,8 @@ import '../models/remote_config.dart';
 import 'config_builder.dart';
 import 'daemon_client.dart';
 import 'keychain_service.dart';
-import 'link_tuner.dart';
 
 enum MountErrorKind { auth, network, daemon, busy, other }
-
-/// Bir birimin anlık sağlığı. Denetçi rclone'un rc arayüzünü yoklayarak belirler.
-enum MountHealth {
-  /// rclone yanıt veriyor.
-  ok,
-
-  /// rclone rc birkaç yoklamadır yanıt vermiyor; macOS birimi düşürmek üzere olabilir.
-  degraded,
-
-  /// Sunucu yeniden başlatıldı / birim yeniden bağlanıyor.
-  recovering,
-}
-
-extension MountHealthExt on MountHealth {
-  String get label {
-    switch (this) {
-      case MountHealth.ok:
-        return 'Bağlı';
-      case MountHealth.degraded:
-        return 'Yanıt vermiyor';
-      case MountHealth.recovering:
-        return 'Toparlanıyor…';
-    }
-  }
-}
 
 class MountResult {
   final bool success;
@@ -99,47 +73,6 @@ class _Session {
   int restarts = 0;
   DateTime? lastRestart;
 
-  /// Bu sunucu için ölçülmüş/öğrenilmiş eşzamanlılık ayarları. Çalışırken AIMD ile güncellenir.
-  LinkProfile profile;
-
-  /// Bağlanırken kullanılan NFS seçenekleri (yeniden bağlamada aynısı kullanılır).
-  int timeoDs;
-  int retrans;
-  bool noBrowse;
-
-  // --- Denetçi / AIMD durumu (kalıcı değil) ---
-  final LatencyWindow latency = LatencyWindow();
-  MountHealth health = MountHealth.ok;
-  int rcFailures = 0;
-  DateTime? degradedSince;
-  DateTime? lastAdapt;
-  DateTime? lastConcurrencyRestart;
-  int lastErrorCount = -1;
-  int badPeriods = 0;
-  int cleanPeriods = 0;
-  /// Bir önceki yoklamadaki aktarımların bayt sayıları (takılan aktarımı bulmak için).
-  Map<String, int> lastTransferBytes = {};
-  int stuckStreak = 0;
-  /// Kullanıcı ayırmayı kendisi istedi: denetçi otomatik yeniden bağlamasın.
-  bool userUnmounting = false;
-  DateTime? lastRemount;
-  int remountAttempts = 0;
-  DateTime? lastProfileSave;
-
-  // --- Veri yolu yoklaması (tıkanma dedektörü) ---
-  /// Arka uca giden gerçek listeleme sürelerinin penceresi; p95'i ve timeo'yu bu besler.
-  final LatencyWindow probeLatency = LatencyWindow(capacity: 30);
-  DateTime? lastProbe;
-  /// Önceki yoklama hâlâ takılıysa üstüne yenisini bindirme.
-  bool probeRunning = false;
-  int probeFailures = 0;
-  DateTime? lastProbeFailure;
-  bool restarting = false;
-  /// "Toparlama kapalı" notu günlüğe bir kez yazılsın.
-  bool interventionNoted = false;
-  /// Son yoklamada rclone'un taşıdığı toplam bayt; ilerleme olup olmadığını buradan anlarız.
-  int lastProgressBytes = -1;
-
   _Session({
     required this.remoteId,
     required this.mountPoint,
@@ -149,10 +82,6 @@ class _Session {
     required this.rcPass,
     required this.logFile,
     required this.pid,
-    required this.profile,
-    required this.timeoDs,
-    required this.retrans,
-    required this.noBrowse,
     this.draining = false,
   }) : logOffset = 0;
 
@@ -166,10 +95,6 @@ class _Session {
         'logFile': logFile,
         'pid': pid,
         'draining': draining,
-        'profile': profile.toJson(),
-        'timeoDs': timeoDs,
-        'retrans': retrans,
-        'noBrowse': noBrowse,
       };
 
   factory _Session.fromJson(Map<String, dynamic> j) => _Session(
@@ -182,12 +107,6 @@ class _Session {
         logFile: j['logFile'] as String,
         pid: j['pid'] as int,
         draining: j['draining'] as bool? ?? false,
-        profile: j['profile'] == null
-            ? LinkProfile.safeDefault()
-            : LinkProfile.fromJson(j['profile'] as Map<String, dynamic>),
-        timeoDs: (j['timeoDs'] as num?)?.toInt() ?? 600,
-        retrans: (j['retrans'] as num?)?.toInt() ?? 3,
-        noBrowse: j['noBrowse'] as bool? ?? false,
       );
 }
 
@@ -210,23 +129,6 @@ class Mounter {
   /// AppleDouble (._*) ve .DS_Store dosyalarını sunucudan otomatik temizle.
   bool cleanAppleDouble = true;
 
-  /// Bağlandıktan sonra birimde Spotlight dizinlemesini kapat.
-  bool disableSpotlight = true;
-
-  /// Birimi Finder kenar çubuğunda gösterme (NFS `nobrowse`).
-  bool noBrowse = false;
-
-  /// Watchdog'un ETKİN müdahalesi: tıkanan rclone'u yeniden başlatma ve düşen birimi
-  /// otomatik geri bağlama. Kapalıyken watchdog yalnızca gözlemler: birimi "yanıt vermiyor"
-  /// olarak işaretler ve günlüğe yazar, hiçbir şeyi yeniden başlatmaz.
-  ///
-  /// Yeniden başlatmak yıkıcı bir işlemdir (açık dosya tutamaçlarını koparır), bu yüzden
-  /// gerçek bir tıkanmada işe yaradığı ölçülene kadar varsayılan olarak kapalıdır.
-  bool watchdogRecovery = false;
-
-  /// Sağlık durumu değiştiğinde (bozuk/toparlandı) çağrılır.
-  void Function(String remoteId, MountHealth health)? onHealthChanged;
-
   static String get rcloneBin {
     final home = Platform.environment['HOME'] ?? '';
     return '$home/bin/rclone_official';
@@ -235,11 +137,6 @@ class Mounter {
   static String getMountPoint(RemoteConfig config) => '/Volumes/${config.name}';
 
   TransferStats statsFor(String remoteId) => _stats[remoteId] ?? const TransferStats();
-
-  MountHealth healthFor(String remoteId) => _sessions[remoteId]?.health ?? MountHealth.ok;
-
-  /// Bu birim için kullanılan ayarların okunabilir özeti (arayüzde gösterilir).
-  String? tuningSummaryFor(String remoteId) => _sessions[remoteId]?.profile.summary;
 
   bool hasSession(String remoteId) => _sessions.containsKey(remoteId);
 
@@ -288,7 +185,6 @@ class Mounter {
     for (final r in remotes) {
       _configs[r.id] = r;
     }
-    await LinkTuner.instance.ensureLoaded();
     final mounted = await mountedNfsPoints();
     final saved = await _loadState();
 
@@ -330,10 +226,6 @@ class Mounter {
         rcPass: '',
         logFile: await _logPath(r),
         pid: pid ?? 0,
-        profile: LinkTuner.instance.cached(r) ?? LinkProfile.safeDefault(),
-        timeoDs: 600,
-        retrans: 3,
-        noBrowse: noBrowse,
       );
       _sessions[r.id] = session;
       if (pid == null) {
@@ -378,25 +270,13 @@ class Mounter {
     }
 
     if (session == null) {
-      // Bağlanma anı kalibrasyonu: kontrol bağlantısı RTT'si, sunucu karşılaması/FEAT ve
-      // kademeli eşzamanlılık merdiveni. Birkaç saniyeyi geçmez; başarısız olursa güvenli
-      // varsayılana düşer.
-      final profile = await LinkTuner.instance.calibrate(config);
-      // Kayıttan gelen profil de dahil, her bağlanış düşük eşzamanlılıkla başlar.
-      profile.resetToColdStart();
-      final started = await _startServer(config, profile);
+      final started = await _startServer(config);
       if (started.error != null) return started.error!;
       session = started.session!;
     }
 
     try {
-      await DaemonClient.mount(
-        port: session.port,
-        mountPoint: mountPoint,
-        timeoDs: session.timeoDs,
-        retrans: session.retrans,
-        noBrowse: session.noBrowse,
-      );
+      await DaemonClient.mount(port: session.port, mountPoint: mountPoint);
     } catch (e) {
       await _stopSession(session);
       final msg = e is Exception ? _platformMessage(e) : e.toString();
@@ -404,26 +284,10 @@ class Mounter {
     }
 
     session.draining = false;
-    session.userUnmounting = false;
-    session.health = MountHealth.ok;
     _sessions[config.id] = session;
     await _saveState();
-    await _applySpotlightSetting(session);
-    await LinkTuner.instance.log('${config.name} · bağlandı: $mountPoint · '
-        'nfs timeo=${session.timeoDs} retrans=${session.retrans} '
-        'nobrowse=${session.noBrowse} · otomatik toparlama='
-        '${watchdogRecovery ? 'AÇIK' : 'kapalı (yalnızca gözlem)'}');
     _ensureSupervisor();
     return MountResult.ok(mountPoint);
-  }
-
-  /// Birimde Spotlight dizinlemesini ayara göre açar/kapatır.
-  Future<void> _applySpotlightSetting(_Session s) async {
-    if (!disableSpotlight) return;
-    final err = await DaemonClient.setSpotlightIndexing(mountPoint: s.mountPoint, enabled: false);
-    await LinkTuner.instance.log(err == null
-        ? '${s.mountPoint} · Spotlight dizinlemesi kapatıldı'
-        : '${s.mountPoint} · Spotlight kapatılamadı: $err');
   }
 
   /// Birimi ayırır. Parola sormaz. Bekleyen yüklemeler varsa rclone arka planda
@@ -431,8 +295,6 @@ class Mounter {
   Future<MountResult> unmount(RemoteConfig config, {bool force = true}) async {
     final mountPoint = getMountPoint(config);
     final session = _sessions[config.id];
-    // Denetçi bunu "sistem birimi düşürdü" sanıp yeniden bağlamasın.
-    session?.userUnmounting = true;
 
     if ((await mountedNfsPoints()).contains(mountPoint)) {
       if (!await DaemonClient.ensureReady()) {
@@ -478,7 +340,6 @@ class Mounter {
     if (s != null) await _stopSession(s);
     _configs.remove(config.id);
     _stats.remove(config.id);
-    await LinkTuner.instance.forget(config);
     final dir = await _dir();
     final handles = Directory('${dir.path}/nfs-handles/${config.rcloneName}');
     if (await handles.exists()) await handles.delete(recursive: true);
@@ -555,7 +416,7 @@ class Mounter {
     return '${logs.path}/${c.rcloneName}.log';
   }
 
-  Future<({_Session? session, MountResult? error})> _startServer(RemoteConfig config, LinkProfile profile) async {
+  Future<({_Session? session, MountResult? error})> _startServer(RemoteConfig config) async {
     String? password;
     if (config.type == RemoteType.s3 || config.authMethod == AuthMethod.password) {
       password = await KeychainService.getPassword(config.id);
@@ -564,7 +425,7 @@ class Mounter {
       }
     }
 
-    final env = await ConfigBuilder.buildEnvironment(config, password, ftpConcurrency: profile.ftpConcurrency);
+    final env = await ConfigBuilder.buildEnvironment(config, password);
     final port = await _freePort();
     final rcPort = await _freePort();
     final rcPass = _randomToken();
@@ -580,103 +441,25 @@ class Mounter {
       rcPass: rcPass,
       logFile: logFile,
       pid: 0,
-      profile: profile,
-      timeoDs: profile.nfsTimeoDs,
-      retrans: profile.nfsRetrans,
-      noBrowse: noBrowse,
     );
-
-    // Günlüğün ZATEN var olan kısmını okuma. Aksi halde AppleDouble temizliği, geçmişteki
-    // her "Copied" satırı için yeniden silme isteği yollar: bu tur 64 `operations/deletefile`
-    // çağrısı bağlanır bağlanmaz aynı anda gidiyor, FTP bağlantı havuzunu dolduruyor ve
-    // kullanıcı tam da ilk dosyayı indirmeye kalktığında birim düşüyordu.
-    session.logOffset = await _fileLength(logFile);
 
     final err = await _spawn(session, config, env);
     if (err != null) return (session: null, error: err);
 
-    // Kimlik/erişim kontrolü + veri yolu kalibrasyonu. İlk adım aynı zamanda oturum açma
-    // denemesidir: başarısız olursa Finder'da boş klasör yerine anlamlı bir hata gösterilir.
-    final ladder = await _dataLadder(session, profile);
-    if (ladder.reached == 0) {
+    // Kimlik ve erişim kontrolü: Finder'da boş klasör yerine anlamlı bir hata göstermek için.
+    final probe = await _rc(session, 'operations/list', {
+      'fs': session.fs,
+      'remote': '',
+      'opt': {'dirsOnly': true, 'noModTime': true, 'noMimeType': true},
+    }, timeout: const Duration(seconds: 30));
+    if (probe == null || probe['error'] != null) {
       final logErr = await _readLogError(session);
-      final msg = ladder.error ?? logErr ?? 'Sunucuya bağlanılamadı.';
+      final msg = (probe?['error'] as String?) ?? logErr ?? 'Sunucuya bağlanılamadı.';
       await _killPid(session.pid);
       return (session: null, error: _classify(msg));
     }
 
-    // NFS timeo'yu besleyen p95: ölçülen gerçek listeleme süresi.
-    if (ladder.p95Ms > 0) profile.p95Ms = ladder.p95Ms;
-    session.timeoDs = profile.nfsTimeoDs;
-    session.retrans = profile.nfsRetrans;
-
-    // Ölçülen veri eşzamanlılığına göre ayarları daralt ve canlı uygula. Havuz (ftp
-    // concurrency) yalnızca üst sınırdır; rclone transfers+checkers kadarını kullanır,
-    // bu yüzden süreci yeniden başlatmaya gerek yok — değer bir sonraki bağlanışa yazılır.
-    // Merdiven kendi tavanının ALTINDA durduysa sunucu gerçekten sınıra çarpmış demektir.
-    if (ladder.reached < _ladderCap) {
-      profile.maxConnections = ladder.reached;
-    }
-
-    // **Her durumda düşükten başla.** Ölçülen tavanı ilk saniyeden uygulamak, altı FTP
-    // bağlantısının aynı anda açılmasına yol açıyordu; sunucu her giriş için süreç çatallayıp
-    // ~2 sn kimlik doğrulama yaptığı için sondaki bağlantılar zaman aşımına uğruyor ve
-    // birim düşüyordu. Kararlı durumdaki eşzamanlılık değil, soğuk başlangıçtaki ani
-    // patlama sorundu: AIMD temiz periyotlarda tavana kendisi tırmanır.
-    profile.transfers = 1;
-    profile.checkers = 1;
-    await _applyConcurrency(session);
-    await LinkTuner.instance.log('${config.name} · veri yolu ölçümü: ${ladder.reached} eşzamanlı '
-        'listeleme taşındı${ladder.error == null ? '' : ' (durduran hata: ${ladder.error})'} '
-        '→ ${profile.summary}');
-    await LinkTuner.instance.remember(config, profile);
-
     return (session: session, error: null);
-  }
-
-  /// Ölçüm merdiveninin tavanı. Ölçümün kendisi de bir patlama olduğu için düşük tutulur.
-  static const _ladderCap = 3;
-
-  /// rclone ayağa kalktıktan sonra, bağlamadan önce gerçek veri yolunu ölçer: 1, 2, 3…
-  /// eşzamanlı listeleme isteği gönderir ve ilk zaman aşımı/hatada durur.
-  ///
-  /// FTP'de her listeleme ayrı bir pasif veri bağlantısı açar; sorunun çıktığı yer tam olarak
-  /// burasıdır (günlüklerdeki `dial tcp …:39915: connect: operation timed out`). Kontrol portuna
-  /// açılan TCP merdiveni bunu göremez, çünkü sunucu kontrol bağlantılarını cömertçe kabul eder.
-  Future<({int reached, String? error, double p95Ms})> _dataLadder(_Session s, LinkProfile profile) async {
-    final ceiling = profile.maxConnections.clamp(1, _ladderCap);
-    final opTimeout = Duration(
-      milliseconds: (profile.rttMs * 20).round().clamp(6000, 12000),
-    );
-    final deadline = DateTime.now().add(const Duration(seconds: 20));
-
-    var reached = 0;
-    String? error;
-    // Gerçek arka uç gecikmesi: bu istekler FTP üzerinden sunucuya gidiyor, rc'nin
-    // localhost gidiş-dönüşü değil. NFS `timeo` bu ölçümden türetilir.
-    final samples = LatencyWindow(capacity: 32);
-    for (var n = 1; n <= ceiling; n++) {
-      if (n > 1 && DateTime.now().isAfter(deadline)) break;
-      final results = await Future.wait(List.generate(n, (_) async {
-        final sw = Stopwatch()..start();
-        final r = await _rc(s, 'operations/list', {
-          'fs': s.fs,
-          'remote': '',
-          'opt': {'dirsOnly': true, 'noModTime': true, 'noMimeType': true},
-        }, timeout: n == 1 ? const Duration(seconds: 30) : opTimeout);
-        sw.stop();
-        if (r != null && r['error'] == null) samples.add(sw.elapsedMicroseconds / 1000.0);
-        return r;
-      }));
-      final failures = results.where((r) => r == null || r['error'] != null).toList();
-      if (failures.isNotEmpty) {
-        error = (failures.first?['error'] as String?) ??
-            '$n eşzamanlı istekte ${opTimeout.inSeconds} sn içinde yanıt gelmedi';
-        break;
-      }
-      reached = n;
-    }
-    return (reached: reached, error: error, p95Ms: samples.p95);
   }
 
   /// rclone'u başlatır ve NFS portu dinlemeye başlayana kadar bekler.
@@ -696,15 +479,11 @@ class Mounter {
       '--vfs-write-back', '3s',
       '--dir-cache-time', '30s',
       '--no-checksum',
-      // Eşzamanlılık ölçümden gelir; çalışırken AIMD ile rc üzerinden değiştirilir.
-      '--transfers', '${s.profile.transfers}',
-      '--checkers', '${s.profile.checkers}',
-      '--contimeout', '${s.profile.contimeoutSeconds}s',
-      // Takılan veri bağlantısında rclone'un pes etme süresi. macOS'un sunucuyu ölü sayma
-      // süresinden kısa olmalı; aksi halde rclone hâlâ beklerken birim düşer.
-      '--timeout', '${s.profile.timeoutSeconds}s',
-      // Az deneme bilinçli: okuma macOS pes etmeden önce bitmeli. Bkz. LinkProfile.lowLevelRetries.
-      '--low-level-retries', '${s.profile.lowLevelRetries}',
+      '--transfers', '4',
+      '--checkers', '4',
+      '--contimeout', '15s',
+      '--timeout', '5m',
+      '--low-level-retries', '20',
       '--rc',
       '--rc-addr', '127.0.0.1:${s.rcPort}',
       '--log-level', 'INFO',
@@ -757,48 +536,21 @@ class Mounter {
   Future<void> _restartServer(_Session s, {required String reason}) async {
     final config = _configs[s.remoteId];
     if (config == null) return;
-    if (s.restarting) return;
-    s.restarting = true;
-    try {
-      await _restartServerInner(s, config, reason);
-    } finally {
-      s.restarting = false;
-    }
-  }
-
-  Future<void> _restartServerInner(_Session s, RemoteConfig config, String reason) async {
     String? password;
     if (config.type == RemoteType.s3 || config.authMethod == AuthMethod.password) {
       password = await KeychainService.getPassword(config.id);
     }
-    final env = await ConfigBuilder.buildEnvironment(config, password, ftpConcurrency: s.profile.ftpConcurrency);
-    // Eski süreci MUTLAKA önce durdur: yaşayan bir rclone aynı portu tutuyorken yenisi
-    // bağlanamaz, hemen ölür ve denetçi "süreç sonlandı" deyip tekrar başlatır — döngü.
-    await _killPid(s.pid);
+    final env = await ConfigBuilder.buildEnvironment(config, password);
     s.restarts++;
     s.lastRestart = DateTime.now();
     debugPrint('rclone yeniden başlatılıyor (${config.name}): $reason');
-    await LinkTuner.instance.log('${config.name} · rclone yeniden başlatılıyor: $reason · ${s.profile.summary}');
     final err = await _spawn(s, config, env);
-    s.rcFailures = 0;
-    s.probeFailures = 0;
-    s.degradedSince = null;
-    s.lastTransferBytes = {};
     await _saveState();
     if (err == null) {
-      _setHealth(s, MountHealth.ok);
       onStateChanged?.call(s.remoteId, true, null);
     } else {
-      _setHealth(s, MountHealth.degraded);
       onStateChanged?.call(s.remoteId, true, 'Yeniden bağlanılamadı: ${err.error}');
     }
-  }
-
-  void _setHealth(_Session s, MountHealth health) {
-    if (s.health == health) return;
-    s.health = health;
-    onHealthChanged?.call(s.remoteId, health);
-    onStatsChanged?.call();
   }
 
   Future<void> _stopSession(_Session s) async {
@@ -828,23 +580,6 @@ class Mounter {
         final isMounted = mounted.contains(s.mountPoint);
 
         if (!isMounted && !s.draining) {
-          // Birim düşmüş. Öncesinde rclone yanıt vermiyorduysa bunu kullanıcının çıkarması
-          // değil, macOS'un "sunucu bağlantıları kesildi" diye düşürmesi sayıyoruz: otomatik
-          // yeniden bağla.
-          final recentWedge = s.lastProbeFailure != null &&
-              DateTime.now().difference(s.lastProbeFailure!) < const Duration(minutes: 2);
-          final systemDropped =
-              !s.userUnmounting && (s.health != MountHealth.ok || s.degradedSince != null || recentWedge);
-          if (systemDropped) {
-            // Birimi macOS düşürdü. Önce ne olduğunu kayda geçir: ölçüm turunun asıl ürünü bu.
-            await _logDropDiagnostics(s);
-            if (watchdogRecovery) {
-              await _autoRemount(s);
-              continue;
-            }
-            await LinkTuner.instance.log('${_configs[s.remoteId]?.name ?? s.remoteId} · '
-                'otomatik yeniden bağlama KAPALI; birim bağlı değil bırakılıyor');
-          }
           // Kullanıcı Finder'dan çıkardı veya sistem ayırdı.
           final stats = alive ? await _fetchStats(s) : null;
           if (stats != null && !stats.idle) {
@@ -874,8 +609,7 @@ class Mounter {
           continue;
         }
 
-        final poll = await _poll(s);
-        final stats = poll.stats;
+        final stats = await _fetchStats(s);
         if (stats != null) {
           if (_stats[s.remoteId] != stats) {
             _stats[s.remoteId] = stats;
@@ -887,11 +621,6 @@ class Mounter {
             continue;
           }
         }
-
-        await _runProbes(s, poll.core);
-        await _watchdog(s);
-        if (!_sessions.containsKey(s.remoteId)) continue;
-        await _adapt(s, poll.core);
 
         if (cleanAppleDouble) await _cleanJunkFromLog(s);
       }
@@ -934,411 +663,18 @@ class Mounter {
     }
   }
 
-  Future<TransferStats?> _fetchStats(_Session s) async => (await _poll(s)).stats;
-
-  /// rclone rc'yi yoklar: istatistikleri alır, yanıt süresini ölçer (p95 için) ve
-  /// cevap gelmediğinde ardışık hata sayacını artırır (watchdog bunu kullanır).
-  Future<({TransferStats? stats, Map<String, dynamic>? core})> _poll(_Session s) async {
-    if (s.rcPort == 0) return (stats: null, core: null);
-    final sw = Stopwatch()..start();
+  Future<TransferStats?> _fetchStats(_Session s) async {
+    if (s.rcPort == 0) return null;
     final vfs = await _rc(s, 'vfs/stats', {});
-    sw.stop();
-    if (vfs == null) {
-      s.rcFailures++;
-      return (stats: null, core: null);
-    }
-    s.rcFailures = 0;
-    s.latency.add(sw.elapsedMicroseconds / 1000.0);
-
+    if (vfs == null) return null;
     final disk = (vfs['diskCache'] as Map?) ?? const {};
     final core = await _rc(s, 'core/stats', {});
-    return (
-      stats: TransferStats(
-        uploadsInProgress: (disk['uploadsInProgress'] as num?)?.toInt() ?? 0,
-        uploadsQueued: (disk['uploadsQueued'] as num?)?.toInt() ?? 0,
-        erroredFiles: (disk['erroredFiles'] as num?)?.toInt() ?? 0,
-        speed: (core?['speed'] as num?)?.toDouble() ?? 0,
-      ),
-      core: core,
+    return TransferStats(
+      uploadsInProgress: (disk['uploadsInProgress'] as num?)?.toInt() ?? 0,
+      uploadsQueued: (disk['uploadsQueued'] as num?)?.toInt() ?? 0,
+      erroredFiles: (disk['erroredFiles'] as num?)?.toInt() ?? 0,
+      speed: (core?['speed'] as num?)?.toDouble() ?? 0,
     );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Watchdog ve AIMD (çalışma anında uyarlama)
-  // ---------------------------------------------------------------------------
-
-  static bool _timeoutish(String message) {
-    final l = message.toLowerCase();
-    return l.contains('timeout') ||
-        l.contains('timed out') ||
-        l.contains('dial tcp') ||
-        l.contains('connection reset') ||
-        l.contains('broken pipe') ||
-        l.contains('421') ||
-        l.contains('too many connections') ||
-        l.contains('unexpected eof');
-  }
-
-  Future<void> _rememberProfile(_Session s, {bool force = false}) async {
-    final config = _configs[s.remoteId];
-    if (config == null) return;
-    final now = DateTime.now();
-    if (!force && s.lastProfileSave != null && now.difference(s.lastProfileSave!) < const Duration(seconds: 60)) {
-      return;
-    }
-    s.lastProfileSave = now;
-    await LinkTuner.instance.remember(config, s.profile);
-  }
-
-  /// Canlı değiştirilebilen eşzamanlılık ayarlarını rc üzerinden uygular.
-  Future<bool> _applyConcurrency(_Session s) async {
-    final r = await _rc(s, 'options/set', {
-      'main': {'Transfers': s.profile.transfers, 'Checkers': s.profile.checkers}
-    });
-    return r != null && r['error'] == null;
-  }
-
-  /// Arka uç yoklaması: ölçülen p95'in 3 katı, 8–20 sn.
-  Duration _dataProbeTimeout(_Session s) => Duration(
-        milliseconds: (s.profile.p95Ms * 3).round().clamp(8000, 20000),
-      );
-
-  /// Bağlama noktası yoklaması çok daha cömert olmalı: rclone yoğun bir kopyalama sırasında
-  /// NFS isteklerini sıraya alır ve basit bir `stat` saniyelerce bekleyebilir. Bu MEŞGUL
-  /// olmaktır, TIKALI olmak değil — 8 sn'lik bir sınır yanlış alarm üretip yıkıcı bir
-  /// yeniden başlatmayı tetikliyordu.
-  Duration _mountProbeTimeout(_Session s) => Duration(
-        milliseconds: (s.profile.p95Ms * 10).round().clamp(45000, 90000),
-      );
-
-  /// Veri yolunu yoklar. **rclone'un rc arayüzü, FTP veri yolu tıkalıyken bile yanıt verir**;
-  /// bu yüzden canlılık ölçümü rc'nin kendisi değil, rc üzerinden arka uca giden gerçek bir
-  /// listeleme olmalıdır. `operations/list` VFS önbelleğini atlayıp sunucuya yeni bir veri
-  /// bağlantısı açar — sorunun çıktığı yer tam olarak burası.
-  Future<bool> _probeDataPath(_Session s) async {
-    final sw = Stopwatch()..start();
-    final r = await _rc(s, 'operations/list', {
-      'fs': s.fs,
-      'remote': '',
-      'opt': {'dirsOnly': true, 'noModTime': true, 'noMimeType': true},
-    }, timeout: _dataProbeTimeout(s));
-    sw.stop();
-    if (r == null || r['error'] != null) return false;
-    s.probeLatency.add(sw.elapsedMicroseconds / 1000.0);
-    return true;
-  }
-
-  /// Bağlama noktasını yoklar. `hard` bağlamada normal bir syscall süresiz bloke olacağı için
-  /// ayrı bir süreçte çalıştırılır ve zaman aşımında öldürülür (`intr` sayesinde öldürülebilir).
-  /// Var olmayan bir ada bakarız: `nonegnamecache` nedeniyle olumsuz sonuçlar önbelleğe
-  /// alınmaz, yani istek gerçekten NFS sunucusuna gider.
-  Future<bool> _probeMountPoint(_Session s) async {
-    try {
-      final proc = await Process.start(
-        '/usr/bin/stat',
-        ['-f', '%z', '${s.mountPoint}/.zydisk-probe-${DateTime.now().microsecondsSinceEpoch}'],
-      );
-      // Boruları boşalt, yoksa süreç yazarken bloke olabilir.
-      unawaited(proc.stdout.drain<void>().catchError((_) {}));
-      unawaited(proc.stderr.drain<void>().catchError((_) {}));
-      try {
-        await proc.exitCode.timeout(_mountProbeTimeout(s));
-        return true; // dosya yok (çıkış kodu 1) olması önemli değil: yanıt geldi
-      } on TimeoutException {
-        proc.kill(ProcessSignal.sigkill);
-        return false;
-      }
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Her [_probeInterval] bir veri yolunu ve bağlama noktasını yoklar.
-  static const _probeInterval = Duration(seconds: 12);
-
-  Future<void> _runProbes(_Session s, Map<String, dynamic>? core) async {
-    if (s.draining || s.rcPort == 0 || s.probeRunning || s.restarting) return;
-    final now = DateTime.now();
-    if (s.lastProbe != null && now.difference(s.lastProbe!) < _probeInterval) return;
-    s.lastProbe = now;
-    s.probeRunning = true;
-    final name = _configs[s.remoteId]?.name ?? s.remoteId;
-    try {
-      final bytesBefore = (core?['bytes'] as num?)?.toInt() ?? 0;
-      final dataOk = await _probeDataPath(s);
-      final mountOk = await _probeMountPoint(s);
-      if (dataOk && mountOk) {
-        s.probeFailures = 0;
-        return;
-      }
-
-      // Yoklama zaman aşımına uğradı — ama rclone bu sırada veri taşıyorsa sistem TIKALI
-      // değil MEŞGUL demektir. Çalışan bir kopyalamanın ortasında rclone'u yeniden
-      // başlatmak diski düşüren şeyin ta kendisi olur.
-      final after = await _rc(s, 'core/stats', {});
-      final bytesAfter = (after?['bytes'] as num?)?.toInt() ?? bytesBefore;
-      final progressing = bytesAfter > bytesBefore;
-      if (progressing) {
-        s.probeFailures = 0;
-        await LinkTuner.instance.log('$name · yoklama gecikti ama aktarım sürüyor '
-            '(+${bytesAfter - bytesBefore} bayt): meşgul sayıldı, müdahale yok');
-        return;
-      }
-
-      s.probeFailures++;
-      s.lastProbeFailure = DateTime.now();
-      await LinkTuner.instance.log('$name · yoklama başarısız (${s.probeFailures}. kez): '
-          'veri yolu=${dataOk ? 'ok' : 'TIKALI'} bağlama noktası=${mountOk ? 'ok' : 'TIKALI'} '
-          '· ilerleme yok (sınırlar ${_dataProbeTimeout(s).inSeconds}/'
-          '${_mountProbeTimeout(s).inSeconds} sn)');
-    } finally {
-      s.probeRunning = false;
-    }
-  }
-
-  /// Veri yolu tıkandıysa veya rclone rc'ye ulaşılamıyorsa birimi "bozuk" sayar, menü
-  /// çubuğuna bildirir ve macOS "Sunucu bağlantıları kesildi" diyaloğunu göstermeye fırsat
-  /// bulamadan rclone'u yeniden başlatarak tıkanmayı açar.
-  Future<void> _watchdog(_Session s) async {
-    if (s.draining) return;
-    final name = _configs[s.remoteId]?.name ?? s.remoteId;
-
-    final wedged = s.probeFailures > 0 || s.rcFailures >= 3;
-    if (!wedged) {
-      if (s.health != MountHealth.ok) {
-        await LinkTuner.instance.log('$name · veri yolu yeniden yanıt veriyor; birim sağlıklı');
-        _setHealth(s, MountHealth.ok);
-        onStateChanged?.call(s.remoteId, true, null);
-      }
-      s.degradedSince = null;
-      s.interventionNoted = false;
-      return;
-    }
-
-    s.degradedSince ??= DateTime.now();
-    if (s.health == MountHealth.ok) {
-      _setHealth(s, MountHealth.degraded);
-      await LinkTuner.instance.log('$name · veri yolu tıkandı '
-          '(yoklama hatası=${s.probeFailures}, rc hatası=${s.rcFailures}); birim bozuk işaretlendi');
-      onStateChanged?.call(s.remoteId, true, 'Sunucu yanıt vermiyor; ZyDisk toparlamaya çalışıyor.');
-    }
-
-    // Yeniden başlatmak YIKICI bir işlemdir: açık dosya tutamaçlarını koparır, süren
-    // kopyalamaları I/O hatasıyla öldürür. Bu yüzden yalnızca üç ardışık yoklamanın da
-    // başarısız olduğu (yani ~36 sn boyunca hiçbir ilerleme olmayan) gerçek tıkanmada,
-    // ve en az 90 sn'de bir yapılır.
-    final canRestart = watchdogRecovery &&
-        (s.lastRestart == null || DateTime.now().difference(s.lastRestart!) > const Duration(seconds: 90));
-    if ((s.probeFailures >= 3 || s.rcFailures >= 8) && !watchdogRecovery && !s.interventionNoted) {
-      s.interventionNoted = true;
-      await LinkTuner.instance.log('$name · tıkanma sürüyor ama otomatik toparlama KAPALI; '
-          'yalnızca gözlemleniyor (yoklama hatası=${s.probeFailures}, rc hatası=${s.rcFailures})');
-    }
-    if ((s.probeFailures >= 3 || s.rcFailures >= 8) && canRestart) {
-      _setHealth(s, MountHealth.recovering);
-      // Tıkanmanın sebebi fazla eşzamanlılıksa tabana çek; rclone'u yeniden başlatmak
-      // askıda kalan NFS isteklerini serbest bırakır (tutamaçlar diskte, bağlama bozulmaz).
-      s.profile.transfers = 1;
-      s.profile.checkers = 1;
-      if (s.profile.ftpConcurrency > 2) s.profile.ftpConcurrency -= 1;
-      await _rememberProfile(s, force: true);
-      await _restartServer(s, reason: 'veri yolu ${s.probeFailures} yoklamadır tıkalı');
-      s.probeFailures = 0;
-      s.lastProbe = null; // yeniden başlattıktan hemen sonra tekrar yokla
-    }
-  }
-
-  /// Birim düştüğü anda elimizdeki her şeyi tek bir yere yazar: hangi yoklama başarısızdı,
-  /// rclone hâlâ yaşıyor/yanıt veriyor mu, rclone'un kendi hata sayacı ne diyor ve
-  /// günlüğünün son hata satırları neler. Teşhis bu dökümden çıkar.
-  Future<void> _logDropDiagnostics(_Session s) async {
-    final name = _configs[s.remoteId]?.name ?? s.remoteId;
-    final alive = await _isRclone(s.pid);
-    final core = alive ? await _rc(s, 'core/stats', {}) : null;
-    final rcOk = core != null;
-    String? backendOk;
-    if (alive) {
-      backendOk = await _probeDataPath(s) ? 'ok' : 'TIKALI';
-    }
-    final logErrors = await _recentLogErrors(s, 5);
-
-    final buf = StringBuffer()
-      ..writeln('$name · BİRİM DÜŞTÜ — teşhis dökümü')
-      ..writeln('    son yoklama hatası sayısı : ${s.probeFailures} '
-          '(sonuncusu: ${s.lastProbeFailure?.toIso8601String() ?? 'yok'})')
-      ..writeln('    rc hata sayısı            : ${s.rcFailures}')
-      ..writeln('    rclone süreci             : ${alive ? 'yaşıyor (pid ${s.pid})' : 'YOK'}')
-      ..writeln('    rc yanıt veriyor mu       : ${rcOk ? 'evet' : 'HAYIR'}')
-      ..writeln('    arka uç (FTP) listeleme   : ${backendOk ?? 'denenemedi'}')
-      ..writeln('    rclone hata sayacı        : ${(core?['errors'] as num?)?.toInt() ?? '-'} '
-          '· son hata: ${core?['lastError'] ?? '-'}')
-      ..writeln('    taşınan bayt              : ${(core?['bytes'] as num?)?.toInt() ?? '-'}')
-      ..writeln('    ayarlar                   : ${s.profile.summary}')
-      ..writeln('    toparlama                 : ${watchdogRecovery ? 'AÇIK' : 'kapalı'}');
-    for (final line in logErrors) {
-      buf.writeln('    rclone günlüğü            : $line');
-    }
-    await LinkTuner.instance.log(buf.toString().trimRight());
-  }
-
-  /// rclone günlüğünün sonundaki gerçek hata satırları (rc gürültüsü hariç).
-  Future<List<String>> _recentLogErrors(_Session s, int count) async {
-    try {
-      final text = await File(s.logFile).readAsString();
-      final lines = text
-          .split('\n')
-          .where((l) => (l.contains('ERROR') || l.contains('CRITICAL')) && !l.contains('rc: "operations/'))
-          .toList();
-      return lines.length <= count ? lines : lines.sublist(lines.length - count);
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  /// macOS birimi düşürdüyse (ör. "Sunucu bağlantıları kesildi") otomatik geri bağlar.
-  Future<void> _autoRemount(_Session s) async {
-    final config = _configs[s.remoteId];
-    if (config == null) {
-      await _stopSession(s);
-      return;
-    }
-    final now = DateTime.now();
-    if (s.lastRemount != null && now.difference(s.lastRemount!) < const Duration(seconds: 15)) return;
-    s.lastRemount = now;
-    s.remountAttempts++;
-
-    if (s.remountAttempts > 5) {
-      await LinkTuner.instance.log('${config.name} · otomatik yeniden bağlama başarısız (5 deneme); bırakılıyor');
-      await _stopSession(s);
-      onStateChanged?.call(s.remoteId, false, 'Birim düştü ve yeniden bağlanamadı.');
-      return;
-    }
-
-    _setHealth(s, MountHealth.recovering);
-    if (!await _isRclone(s.pid)) {
-      await _restartServer(s, reason: 'birim düştü');
-    }
-    if (await _rc(s, 'vfs/stats', {}) == null) return; // rclone henüz toparlamadı; sonraki turda dene
-
-    try {
-      await DaemonClient.mount(
-        port: s.port,
-        mountPoint: s.mountPoint,
-        timeoDs: s.timeoDs,
-        retrans: s.retrans,
-        noBrowse: s.noBrowse,
-      );
-      s.remountAttempts = 0;
-      _setHealth(s, MountHealth.ok);
-      await _applySpotlightSetting(s);
-      await LinkTuner.instance.log('${config.name} · birim otomatik yeniden bağlandı');
-      onStateChanged?.call(s.remoteId, true, 'Bağlantı koptu; sürücü otomatik yeniden bağlandı.');
-    } catch (e) {
-      await LinkTuner.instance.log('${config.name} · yeniden bağlanamadı: ${_platformMessage(e as Exception)}');
-    }
-  }
-
-  /// AIMD: zaman aşımı/takılma görülen periyotta eşzamanlılığı yarıya indirir, temiz geçen
-  /// periyotlarda birer birer artırır (TCP tıkanıklık denetimi gibi).
-  Future<void> _adapt(_Session s, Map<String, dynamic>? core) async {
-    if (s.draining || s.rcPort == 0) return;
-    final now = DateTime.now();
-    s.lastAdapt ??= now;
-    if (now.difference(s.lastAdapt!) < const Duration(seconds: 15)) return;
-    s.lastAdapt = now;
-
-    final config = _configs[s.remoteId];
-    final name = config?.name ?? s.remoteId;
-    // Yalnızca gerçekten tıkanmış (ilerleme göstermeyen) yoklamalar kötü periyottur;
-    // yoğun aktarım sırasındaki gecikme eşzamanlılığı düşürmek için sebep değildir.
-    var bad = s.rcFailures > 0 || s.probeFailures > 0;
-
-    if (core != null) {
-      final errors = (core['errors'] as num?)?.toInt() ?? 0;
-      final lastError = (core['lastError'] as String?) ?? '';
-      if (s.lastErrorCount >= 0 && errors > s.lastErrorCount && _timeoutish(lastError)) bad = true;
-      s.lastErrorCount = errors;
-
-      // Ortada donmuş aktarım: bayt sayısı ilerlemiyor ve hız sıfır.
-      final transferring = (core['transferring'] as List?) ?? const [];
-      final current = <String, int>{};
-      var stuck = false;
-      for (final t in transferring) {
-        if (t is! Map) continue;
-        final key = '${t['name']}';
-        final bytes = (t['bytes'] as num?)?.toInt() ?? 0;
-        current[key] = bytes;
-        final prev = s.lastTransferBytes[key];
-        if (prev != null && prev == bytes && ((t['speed'] as num?)?.toDouble() ?? 0) < 1) stuck = true;
-      }
-      s.lastTransferBytes = current;
-      if (stuck) {
-        s.stuckStreak++;
-        if (s.stuckStreak >= 2) bad = true;
-      } else {
-        s.stuckStreak = 0;
-      }
-    }
-
-    // p95, arka uca giden gerçek listeleme sürelerinden gelir (localhost rc gidiş-dönüşü
-    // değil — o milisaniyelerle ölçülür ve tıkanmayı göstermez). NFS timeo bunu izler.
-    if (s.probeLatency.length >= 3) s.profile.p95Ms = s.probeLatency.p95;
-
-    if (bad) {
-      s.cleanPeriods = 0;
-      s.badPeriods++;
-      final t = max(1, s.profile.transfers ~/ 2);
-      final c = max(1, s.profile.checkers ~/ 2);
-      if (t != s.profile.transfers || c != s.profile.checkers) {
-        s.profile.transfers = t;
-        s.profile.checkers = c;
-        final applied = await _applyConcurrency(s);
-        await LinkTuner.instance.log('$name · zaman aşımı/takılma → eşzamanlılık yarıya indirildi: '
-            'transfers=$t checkers=$c${applied ? '' : ' (rc uygulanamadı, sonraki bağlanışta geçerli)'}');
-        await _rememberProfile(s, force: true);
-        return;
-      }
-      // Taban eşzamanlılıkta hâlâ sorun var: canlı değiştirilemeyen FTP bağlantı havuzunu
-      // küçült ve sunucuyu bağlamayı bozmadan yeniden başlat.
-      final canRestart = s.lastConcurrencyRestart == null ||
-          now.difference(s.lastConcurrencyRestart!) > const Duration(minutes: 5);
-      if (s.profile.ftpConcurrency > 2 && canRestart) {
-        s.profile.ftpConcurrency -= 1;
-        s.lastConcurrencyRestart = now;
-        await _rememberProfile(s, force: true);
-        await _restartServer(s, reason: 'ftp-concurrency ${s.profile.ftpConcurrency} yapıldı');
-      }
-      return;
-    }
-
-    s.badPeriods = 0;
-    // Ortada hiç ilerlemeyen bir aktarım varken "temiz periyot" sayma: eşzamanlılığı
-    // artırmak tam da bu anda yanlış olur.
-    if (s.stuckStreak > 0) {
-      s.cleanPeriods = 0;
-      await _rememberProfile(s);
-      return;
-    }
-    s.cleanPeriods++;
-    if (s.cleanPeriods >= 2) {
-      s.cleanPeriods = 0;
-      var changed = false;
-      if (s.profile.transfers < s.profile.transfersCeiling) {
-        s.profile.transfers++;
-        changed = true;
-      } else if (s.profile.checkers < s.profile.checkersCeiling) {
-        s.profile.checkers++;
-        changed = true;
-      }
-      if (changed) {
-        await _applyConcurrency(s);
-        await LinkTuner.instance.log('$name · temiz periyot → eşzamanlılık artırıldı: '
-            'transfers=${s.profile.transfers} checkers=${s.profile.checkers}');
-        await _rememberProfile(s, force: true);
-        return;
-      }
-    }
-    await _rememberProfile(s);
   }
 
   // ---------------------------------------------------------------------------
@@ -1487,10 +823,6 @@ class Mounter {
 
   @visibleForTesting
   static MountResult classifyError(String raw) => _classify(raw);
-
-  /// AIMD'nin "kötü periyot" saydığı hata imzaları.
-  @visibleForTesting
-  static bool looksLikeTimeout(String raw) => _timeoutish(raw);
 
   static MountResult _classify(String raw) {
     final l = raw.toLowerCase();

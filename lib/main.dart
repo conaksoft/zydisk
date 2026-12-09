@@ -7,7 +7,6 @@ import 'models/remote_config.dart';
 import 'services/app_settings.dart';
 import 'services/daemon_client.dart';
 import 'services/session_manager.dart';
-import 'services/update_checker.dart';
 import 'theme/app_theme.dart';
 import 'ui/mounts_list_window.dart';
 import 'ui/tray_menu.dart';
@@ -102,9 +101,6 @@ class _ZyDiskAppState extends State<ZyDiskApp> with WindowListener {
     final session = context.read<SessionManager>();
     await settings.load();
     session.cleanAppleDouble = settings.cleanAppleDouble;
-    session.disableSpotlight = settings.disableSpotlightOnMounts;
-    session.noBrowse = settings.hideFromFinderSidebar;
-    session.watchdogRecovery = settings.watchdogRecovery;
     await session.load(onPasswordRequested: promptPasswordFromAnywhere);
   }
 
@@ -241,29 +237,13 @@ class _StatusBar extends StatefulWidget {
 
 class _StatusBarState extends State<_StatusBar> {
   String _version = '';
-  LatestRelease? _latest;
 
   @override
   void initState() {
     super.initState();
     PackageInfo.fromPlatform().then((info) {
-      if (mounted) setState(() => _version = info.version);
+      if (mounted) setState(() => _version = 'v${info.version}');
     }).catchError((_) {});
-    UpdateChecker.fetchLatest().then((latest) {
-      if (mounted && latest != null) setState(() => _latest = latest);
-    });
-  }
-
-  Widget _versionLink() {
-    final latest = _latest;
-    final current = _version.isEmpty ? '' : 'v$_version';
-    if (latest == null || _version.isEmpty) {
-      return _link('$current · Güncellemeler', UpdateChecker.releasesUrl);
-    }
-    if (UpdateChecker.isNewer(latest.version, _version)) {
-      return _link('$current · Yeni sürüm: v${latest.version}', latest.url, color: AppTheme.accent);
-    }
-    return _link('$current · Güncel', UpdateChecker.releasesUrl);
   }
 
   @override
@@ -303,18 +283,18 @@ class _StatusBarState extends State<_StatusBar> {
           const Spacer(),
           _link('conaksoft.com', 'https://conaksoft.com'),
           const SizedBox(width: 14),
-          _versionLink(),
+          _link('$_version · Güncellemeler', 'https://github.com/conaksoft/zydisk/releases'),
         ],
       ),
     );
   }
 
-  Widget _link(String label, String url, {Color? color}) {
+  Widget _link(String label, String url) {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: () => launchUrl(Uri.parse(url)),
-        child: Text(label, style: AppTheme.text(11, color: color ?? AppTheme.textSecondary)),
+        child: Text(label, style: AppTheme.text(11, color: AppTheme.textSecondary)),
       ),
     );
   }

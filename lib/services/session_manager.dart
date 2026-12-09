@@ -22,7 +22,6 @@ class SessionManager extends ChangeNotifier {
   SessionManager() {
     _mounter.onStateChanged = _onExternalChange;
     _mounter.onStatsChanged = notifyListeners;
-    _mounter.onHealthChanged = (_, _) => notifyListeners();
   }
 
   List<RemoteConfig> get remotes => List.unmodifiable(_remotes);
@@ -37,15 +36,6 @@ class SessionManager extends ChangeNotifier {
   int get mountedCount => _remotes.where((r) => r.isMounted).length;
 
   set cleanAppleDouble(bool v) => _mounter.cleanAppleDouble = v;
-  set disableSpotlight(bool v) => _mounter.disableSpotlight = v;
-  set noBrowse(bool v) => _mounter.noBrowse = v;
-  set watchdogRecovery(bool v) => _mounter.watchdogRecovery = v;
-
-  /// Birimin anlık sağlığı: rclone yanıt vermiyorsa "bozuk" görünür.
-  MountHealth healthFor(String id) => _mounter.healthFor(id);
-
-  /// Bu birim için kullanılan ölçülmüş ayarların özeti (ipucu olarak gösterilir).
-  String? tuningSummary(String id) => _mounter.tuningSummaryFor(id);
 
   Future<void> load({PasswordPrompt? onPasswordRequested}) async {
     final prefs = await SharedPreferences.getInstance();
@@ -120,7 +110,6 @@ class SessionManager extends ChangeNotifier {
         old.type != config.type ||
         old.authMethod != config.authMethod ||
         old.keyFilePath != config.keyFilePath ||
-        old.allowInsecureTls != config.allowInsecureTls ||
         (password != null && password.isNotEmpty);
 
     final wasMounted = old.isMounted;
