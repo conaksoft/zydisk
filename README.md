@@ -64,6 +64,23 @@ The app is written in Flutter (UI) and Swift (privileged XPC helper, Keychain, T
 
 `./release.sh` builds the signed, notarized release zip and its SHA-256 into `dist/` (needs a Developer ID certificate and a `notarytool` keychain profile).
 
+## Troubleshooting
+
+### "The server connection was interrupted" / the drive disappears during transfers
+
+If a drive drops while you are copying files — especially while downloading — the cause is often **the network path between your Mac and the server**, not the server itself and not ZyDisk.
+
+FTP uses a separate data connection for every transfer, on a different port from the control connection. A home router, ISP, CGNAT or public Wi-Fi can silently drop those data connections while the control connection stays alive, which looks exactly like a server failure.
+
+Things that help identify and work around it:
+
+- **Try the same transfer over a different network path** — a VPN, a tunnel (for example Cloudflare WARP), or a phone hotspot. If the transfers that failed before now complete, the problem is the path, not the server.
+- **Check the server's passive port range** is reachable from your network, not just port 21.
+- **Prefer SFTP** where the server offers it: it uses a single connection and is far less sensitive to this kind of interference.
+- ZyDisk already starts each server with a low number of connections and raises them only while transfers stay clean, so lowering concurrency further is rarely what is needed.
+
+Connection logs are written to `~/Library/Application Support/ZyDisk/logs/`.
+
 ## Security & Privacy
 
 - All connection details are stored **only on your Mac**. Passwords are kept in the macOS Keychain.
@@ -103,6 +120,8 @@ ZyDisk downloads and runs [rclone](https://github.com/rclone/rclone) (MIT Licens
 **ZyDisk**, [Conaksoft](https://conaksoft.com) tarafından geliştirilen bir macOS uygulamasıdır. SFTP/SSH, FTP/FTPS ve S3 uyumlu depolamaları Finder'da yerel bir disk gibi bağlar; macFUSE veya çekirdek uzantısı gerektirmez. Bir kez kurulan arka plan servisi sayesinde bağlanırken ve ayırırken parola sormaz. Parolalar macOS Anahtar Zinciri'nde saklanır; uygulama hiçbir kullanım verisi toplamaz.
 
 **Sorumluluk reddi:** ZyDisk "olduğu gibi" sunulur ve hiçbir garanti verilmez. Yürürlükteki mevzuatın izin verdiği en geniş ölçüde Conaksoft, uygulamanın kullanımından veya kullanılamamasından doğan veri kaybı, veri bozulması, hizmet kesintisi, güvenlik olayları ve kâr kaybı dahil hiçbir doğrudan veya dolaylı zarardan sorumlu değildir. Önemli verilerinizin her zaman bağımsız yedeğini alın. Varsayılan olarak açık olan temizlik özelliği, macOS'un sunucuya yüklediği `._*`, `.DS_Store` ve `.apdisk` dosyalarını siler. Bağlandığınız sunucuların kullanım koşullarına uymak, erişim yetkisine sahip olmak ve servis sağlayıcıların ücretleri sizin sorumluluğunuzdadır. Uygulama, kişisel verileri Conaksoft'a göndermez; tüm bilgiler yalnızca kendi bilgisayarınızda işlenir. Uygulamayı kurarak veya kullanarak bu koşulları kabul etmiş sayılırsınız.
+
+**Bağlantı kopmaları hakkında:** Dosya kopyalarken (özellikle indirirken) disk aniden kaybolup "Sunucu bağlantıları kesildi" uyarısı çıkıyorsa, sorun çoğu zaman sunucuda veya ZyDisk'te değil, Mac'inizle sunucu arasındaki **ağ yolundadır**. FTP her aktarım için ayrı bir veri bağlantısı açar; modem, operatör (CGNAT) veya ortak Wi-Fi bu veri bağlantılarını sessizce düşürebilirken denetim bağlantısı ayakta kalır ve bu, sunucu arızası gibi görünür. Aynı aktarımı farklı bir ağ yolundan (VPN, Cloudflare WARP gibi bir tünel veya telefon hotspot'u) deneyin; sorun kayboluyorsa sebep ağ yoludur. Sunucu destekliyorsa tek bağlantı kullanan **SFTP**'yi tercih edin. Kayıtlar: `~/Library/Application Support/ZyDisk/logs/`.
 
 **Lisans:** ZyDisk'in kaynak kodu [PolyForm Noncommercial 1.0.0](LICENSE) lisansıyla açıktır. Kişisel, eğitim, araştırma ve kâr amacı gütmeyen kullanım ücretsizdir. İş yerinde kullanım, satış veya ticari bir ürüne dahil etme gibi ticari kullanımlar için [contact@conaksoft.com](mailto:contact@conaksoft.com) adresinden lisans alınması gerekir.
 
