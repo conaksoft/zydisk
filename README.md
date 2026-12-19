@@ -18,7 +18,7 @@ ZyDisk uses the proven [rclone](https://rclone.org) engine and macOS's built-in 
 ## Key Features
 
 - **Native Finder drives:** Each connection appears under `/Volumes` like a USB disk. No kernel extension or macFUSE install.
-- **SFTP/SSH, FTP, FTPS and S3-compatible storage:** Password or SSH key authentication.
+- **SFTP/SSH, FTP, FTPS and S3-compatible storage:** Password or SSH key authentication, plus **anonymous** access to public FTP/FTPS servers and public S3 buckets.
 - **No repeated password prompts:** A small background helper is installed once with your approval. After that, connecting and ejecting never ask for your Mac password.
 - **Touch ID:** Revealing a saved password or resetting the app is confirmed with Touch ID, or your Mac password on Macs without Touch ID.
 - **No `._` clutter on your server:** macOS writes hidden AppleDouble (`._file`) and `.DS_Store` files to network drives. ZyDisk removes them from the server as they are uploaded (can be turned off in Settings), and can sweep existing ones on request.

@@ -33,7 +33,9 @@ class ConfigBuilder {
       case RemoteType.ftps:
         opts['type'] = 'ftp';
         opts['host'] = config.host;
-        opts['user'] = config.user;
+        // Anonim FTP (RFC 1635): kullanıcı "anonymous", parola geleneksel olarak "anonymous@".
+        // Parola boş bırakılırsa rclone hata verir; kullanıcı boşsa Mac oturum adını gönderir.
+        opts['user'] = config.isAnonymous ? 'anonymous' : config.user;
         opts['port'] = '${config.port}';
         opts['concurrency'] = '4';
         if (config.type == RemoteType.ftps) {
@@ -44,7 +46,9 @@ class ConfigBuilder {
             opts['explicit_tls'] = 'true';
           }
         }
-        if (password != null) {
+        if (config.isAnonymous) {
+          opts['pass'] = await obscure('anonymous@');
+        } else if (password != null) {
           opts['pass'] = await obscure(password);
         }
         break;
@@ -53,9 +57,12 @@ class ConfigBuilder {
         opts['type'] = 's3';
         opts['provider'] = 'Other';
         opts['endpoint'] = _s3Endpoint(config);
-        opts['access_key_id'] = config.user;
-        if (password != null) {
-          opts['secret_access_key'] = password;
+        // Anahtarlar boş bırakılırsa rclone herkese açık bucket'lara anonim erişir.
+        if (!config.isAnonymous) {
+          opts['access_key_id'] = config.user;
+          if (password != null) {
+            opts['secret_access_key'] = password;
+          }
         }
         break;
     }

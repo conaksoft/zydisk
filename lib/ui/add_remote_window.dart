@@ -87,7 +87,9 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
       final wasDefault = int.tryParse(_portCtrl.text) == _defaultPort || _portCtrl.text.isEmpty;
       _type = t;
       if (wasDefault) _portCtrl.text = _defaultPort.toString();
-      if (t != RemoteType.sftp) _authMethod = AuthMethod.password;
+      // SFTP'de anonim yok; FTP/FTPS/S3'te SSH anahtarı yok.
+      if (t == RemoteType.sftp && _authMethod == AuthMethod.anonymous) _authMethod = AuthMethod.password;
+      if (t != RemoteType.sftp && _authMethod == AuthMethod.keyFile) _authMethod = AuthMethod.password;
       _testResult = null;
     });
   }
@@ -100,7 +102,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
       name: _nameCtrl.text.trim(),
       host: _hostCtrl.text.trim(),
       port: int.tryParse(_portCtrl.text) ?? _defaultPort,
-      user: _userCtrl.text.trim(),
+      user: _authMethod == AuthMethod.anonymous ? '' : _userCtrl.text.trim(),
       path: path.isEmpty ? '/' : path,
       type: _type,
       authMethod: _authMethod,
@@ -112,6 +114,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   }
 
   Future<String?> _effectivePassword() async {
+    if (_authMethod == AuthMethod.anonymous) return null;
     if (_passwordCtrl.text.isNotEmpty) return _passwordCtrl.text;
     if (_isEdit) return KeychainService.getPassword(widget.existing!.id);
     return null;
@@ -138,7 +141,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
     setState(() => _saving = true);
     final config = _buildConfig();
     final session = context.read<SessionManager>();
-    final pw = _passwordCtrl.text.isNotEmpty ? _passwordCtrl.text : null;
+    final pw = _authMethod != AuthMethod.anonymous && _passwordCtrl.text.isNotEmpty ? _passwordCtrl.text : null;
     final navigator = Navigator.of(context);
 
     try {
@@ -367,13 +370,15 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        _field(
-          controller: _userCtrl,
-          label: isS3 ? 'Access Key ID' : 'Kullanıcı adı',
-          hint: isS3 ? 'AKIA…' : 'ubuntu',
-          validator: (v) => v == null || v.trim().isEmpty ? 'Gerekli' : null,
-        ),
+        if (_authMethod != AuthMethod.anonymous) ...[
+          const SizedBox(height: 12),
+          _field(
+            controller: _userCtrl,
+            label: isS3 ? 'Access Key ID' : 'Kullanıcı adı',
+            hint: isS3 ? 'AKIA…' : 'ubuntu',
+            validator: (v) => v == null || v.trim().isEmpty ? 'Gerekli' : null,
+          ),
+        ],
       ],
     );
   }
@@ -381,20 +386,25 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   Widget _buildAuthFields() {
     final isS3 = _type == RemoteType.s3;
     final canUseKey = _type == RemoteType.sftp;
-    final usingPassword = isS3 || !canUseKey || _authMethod == AuthMethod.password;
+    final anonymous = _authMethod == AuthMethod.anonymous;
+    final usingPassword = _authMethod == AuthMethod.password;
+    final second = canUseKey ? AuthMethod.keyFile : AuthMethod.anonymous;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (canUseKey) ...[
-          _Segmented(
-            options: const ['Parola', 'SSH Anahtarı'],
-            selected: _authMethod == AuthMethod.password ? 0 : 1,
-            onChanged: (i) => setState(() => _authMethod = i == 0 ? AuthMethod.password : AuthMethod.keyFile),
-          ),
-          const SizedBox(height: 12),
-        ],
-        if (usingPassword)
+        _Segmented(
+          options: [isS3 ? 'Erişim Anahtarı' : 'Parola', canUseKey ? 'SSH Anahtarı' : 'Anonim'],
+          selected: _authMethod == AuthMethod.password ? 0 : 1,
+          onChanged: (i) => setState(() {
+            _authMethod = i == 0 ? AuthMethod.password : second;
+            _testResult = null;
+          }),
+        ),
+        const SizedBox(height: 12),
+        if (anonymous)
+          _AnonymousNote(isS3: isS3)
+        else if (usingPassword)
           _field(
             controller: _passwordCtrl,
             label: isS3 ? 'Secret Access Key' : 'Parola',
@@ -588,6 +598,41 @@ class _TestResult extends StatelessWidget {
           Icon(ok ? Icons.check_circle_rounded : Icons.error_outline_rounded, size: 16, color: color),
           const SizedBox(width: 8),
           Expanded(child: SelectableText(message, style: AppTheme.text(12, color: color))),
+        ],
+      ),
+    );
+  }
+}
+
+class _AnonymousNote extends StatelessWidget {
+  final bool isS3;
+  const _AnonymousNote({required this.isS3});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.public_rounded, size: 16, color: AppTheme.textSecondary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              isS3
+                  ? 'Anahtar kullanılmaz. Yalnızca herkese açık (public) bucket\'lar okunabilir; '
+                      'çoğu sunucu anonim yazmaya izin vermez.'
+                  : 'Kullanıcı adı ve parola girilmez; sunucuya "anonymous" olarak bağlanılır. '
+                      'Sunucu anonim girişe izin vermiyorsa bağlantı başarısız olur.',
+              style: AppTheme.text(12, color: AppTheme.textSecondary, height: 1.5),
+            ),
+          ),
         ],
       ),
     );

@@ -120,7 +120,10 @@ class SessionManager extends ChangeNotifier {
       await _mounter.forget(old);
     }
 
-    if (password != null && password.isNotEmpty) {
+    if (config.isAnonymous) {
+      // Anonim bağlantıya geçildi: artık gerekmeyen kayıtlı parolayı Anahtar Zinciri'nden sil.
+      await KeychainService.deletePassword(config.id);
+    } else if (password != null && password.isNotEmpty) {
       await KeychainService.savePassword(config.id, password);
     }
 
@@ -185,7 +188,7 @@ class SessionManager extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final needsSecret = config.type == RemoteType.s3 || config.authMethod == AuthMethod.password;
+      final needsSecret = config.needsSecret;
       if (needsSecret) {
         final pwd = await KeychainService.getPassword(config.id);
         if (pwd == null || pwd.isEmpty) {

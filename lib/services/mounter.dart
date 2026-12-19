@@ -357,7 +357,7 @@ class Mounter {
 
   /// Sunucudaki mevcut ._* ve .DS_Store dosyalarını tarar ve siler.
   Future<String> cleanRemoteJunk(RemoteConfig config) async {
-    final password = config.authMethod == AuthMethod.password || config.type == RemoteType.s3
+    final password = config.needsSecret
         ? await KeychainService.getPassword(config.id)
         : null;
     final env = await ConfigBuilder.buildEnvironment(config, password);
@@ -418,7 +418,7 @@ class Mounter {
 
   Future<({_Session? session, MountResult? error})> _startServer(RemoteConfig config) async {
     String? password;
-    if (config.type == RemoteType.s3 || config.authMethod == AuthMethod.password) {
+    if (config.needsSecret) {
       password = await KeychainService.getPassword(config.id);
       if (password == null || password.isEmpty) {
         return (session: null, error: MountResult.fail('Parola gerekli.', MountErrorKind.auth));
@@ -537,7 +537,7 @@ class Mounter {
     final config = _configs[s.remoteId];
     if (config == null) return;
     String? password;
-    if (config.type == RemoteType.s3 || config.authMethod == AuthMethod.password) {
+    if (config.needsSecret) {
       password = await KeychainService.getPassword(config.id);
     }
     final env = await ConfigBuilder.buildEnvironment(config, password);

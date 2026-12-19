@@ -1,6 +1,7 @@
 enum RemoteType { sftp, ftp, ftps, s3 }
 
-enum AuthMethod { password, keyFile }
+/// [anonymous]: FTP/FTPS'te `anonymous` kullanıcısıyla, S3'te anahtarsız (herkese açık bucket) bağlanır.
+enum AuthMethod { password, keyFile, anonymous }
 
 extension RemoteTypeExt on RemoteType {
   String get label {
@@ -77,13 +78,19 @@ class RemoteConfig {
   String get rcloneName => 'zd${id.replaceAll(RegExp(r'[^A-Za-z0-9]'), '')}';
 
   String get endpointLabel {
+    final suffix = path == '/' ? '' : path;
     switch (type) {
       case RemoteType.s3:
-        return '$host${path == '/' ? '' : path}';
+        return '$host$suffix${isAnonymous ? ' (anonim)' : ''}';
       default:
-        return '$user@$host:$port${path == '/' ? '' : path}';
+        return '${isAnonymous ? 'anonim' : user}@$host:$port$suffix';
     }
   }
+
+  bool get isAnonymous => authMethod == AuthMethod.anonymous;
+
+  /// Bağlanmak için Anahtar Zinciri'nde parola / secret key gerekiyor mu?
+  bool get needsSecret => authMethod == AuthMethod.password;
 
   factory RemoteConfig.fromJson(Map<String, dynamic> json) {
     return RemoteConfig(
