@@ -11,4 +11,4 @@ PRODUCT_NAME = ZyDisk
 PRODUCT_BUNDLE_IDENTIFIER = com.conaksoft.zydisk
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.raidrive. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Conak Soft LLC. All rights reserved.
