@@ -1,3 +1,4 @@
+import '../l10n/strings.dart';
 import 'remote_config.dart';
 
 enum StatusFilter { all, mounted, unmounted }
@@ -10,17 +11,17 @@ extension SortModeLabel on SortMode {
   String get label {
     switch (this) {
       case SortMode.nameAsc:
-        return 'Ad (A → Z)';
+        return currentStrings.sortNameAsc;
       case SortMode.nameDesc:
-        return 'Ad (Z → A)';
+        return currentStrings.sortNameDesc;
       case SortMode.mountedFirst:
-        return 'Önce bağlı olanlar';
+        return currentStrings.sortConnectedFirst;
       case SortMode.protocol:
-        return 'Protokol';
+        return currentStrings.protocol;
       case SortMode.newest:
-        return 'En yeni eklenen';
+        return currentStrings.sortNewest;
       case SortMode.oldest:
-        return 'En eski eklenen';
+        return currentStrings.sortOldest;
     }
   }
 }
@@ -29,13 +30,13 @@ extension GroupModeLabel on GroupMode {
   String get label {
     switch (this) {
       case GroupMode.none:
-        return 'Gruplama yok';
+        return currentStrings.groupNone;
       case GroupMode.protocol:
-        return 'Protokole göre';
+        return currentStrings.groupByProtocol;
       case GroupMode.status:
-        return 'Duruma göre';
+        return currentStrings.groupByStatus;
       case GroupMode.host:
-        return 'Sunucuya göre';
+        return currentStrings.groupByServer;
     }
   }
 }
@@ -134,7 +135,7 @@ class ListQuery {
       case GroupMode.protocol:
         return ('type:${r.type.index}', r.type.label);
       case GroupMode.status:
-        return r.isMounted ? ('status:0', 'Bağlı') : ('status:1', 'Bağlı değil');
+        return r.isMounted ? ('status:0', currentStrings.connected) : ('status:1', currentStrings.notConnected);
       case GroupMode.host:
         return ('host:${r.host.toLowerCase()}', r.host);
       case GroupMode.none:

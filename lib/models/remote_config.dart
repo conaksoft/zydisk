@@ -1,3 +1,5 @@
+import '../l10n/strings.dart';
+
 enum RemoteType { sftp, ftp, ftps, s3 }
 
 /// [anonymous]: FTP/FTPS'te `anonymous` kullanıcısıyla, S3'te anahtarsız (herkese açık bucket) bağlanır.
@@ -79,11 +81,12 @@ class RemoteConfig {
 
   String get endpointLabel {
     final suffix = path == '/' ? '' : path;
+    final anonymous = currentStrings.anonymous.toLowerCase();
     switch (type) {
       case RemoteType.s3:
-        return '$host$suffix${isAnonymous ? ' (anonim)' : ''}';
+        return '$host$suffix${isAnonymous ? ' ($anonymous)' : ''}';
       default:
-        return '${isAnonymous ? 'anonim' : user}@$host:$port$suffix';
+        return '${isAnonymous ? anonymous : user}@$host:$port$suffix';
     }
   }
 

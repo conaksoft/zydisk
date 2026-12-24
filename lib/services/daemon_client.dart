@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import '../l10n/strings.dart';
 
 /// Root yetkili yardımcı servisle (ZyDiskDaemon) konuşur.
 ///
@@ -116,9 +117,6 @@ done
 /bin/launchctl load -w "$PLIST"
 ''';
 
-    const prompt = 'ZyDisk, sürücüleri parola sormadan bağlayıp ayırabilmek için '
-        'arka plan servisini kuracak. Bu onay yalnızca bir kez istenir.';
-
     // Değişkenler AppleScript'e argv ile ve `quoted form of` kullanılarak aktarılır; kabuk enjeksiyonu yok.
     final result = await Process.run('osascript', [
       '-e', 'on run argv',
@@ -127,7 +125,7 @@ done
       '-e', 'end run',
       script,
       daemonBinary,
-      prompt,
+      currentStrings.helperInstallPrompt,
     ]);
     if (result.exitCode != 0) {
       debugPrint('Servis kurulumu başarısız: ${result.stderr}');
@@ -157,6 +155,25 @@ done
 
   static Future<void> unmount({required String mountPoint, bool force = true}) async {
     await channel.invokeMethod('unmount', {'mountPoint': mountPoint, 'force': force});
+  }
+
+  /// Ekranın üstündeki uygulama menüsünü verilen dile çevirir (AppDelegate.swift).
+  static Future<void> setMenuLanguage(String code) async {
+    try {
+      await channel.invokeMethod('setMenuLanguage', {'code': code});
+    } catch (_) {}
+  }
+
+  /// Kullanıcıya gösterilecek hata metni. Hata kodları AppDelegate.swift'ten gelir.
+  static Message errorMessage(Object e) {
+    if (e is! PlatformException) return (_) => e.toString();
+    final text = e.message ?? '';
+    return switch (e.code) {
+      'XPC_ERROR' || 'TIMEOUT' => (l) => l.helperNoResponse,
+      'UNSUPPORTED' => (l) => l.needsMacOS13,
+      'DAEMON_FAILED' => (l) => text.isEmpty ? l.unknownError : l.helperMessage(text),
+      _ => (_) => text.isEmpty ? e.toString() : text,
+    };
   }
 
   /// Servise ulaşılamadığını gösteren hata kodları (kurulum/güncelleme ile düzelir).

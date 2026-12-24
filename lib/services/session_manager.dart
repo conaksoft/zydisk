@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/strings.dart';
 import '../models/remote_config.dart';
 import 'config_builder.dart';
 import 'keychain_service.dart';
@@ -14,9 +15,9 @@ class SessionManager extends ChangeNotifier {
 
   final Mounter _mounter = Mounter.instance;
   List<RemoteConfig> _remotes = [];
-  final Map<String, String> _busy = {}; // id -> "Bağlanıyor…" gibi durum metni
-  final Map<String, String?> _errors = {};
-  final Map<String, String?> _notices = {};
+  final Map<String, Message> _busy = {}; // id -> "Bağlanıyor…" gibi durum metni
+  final Map<String, Message?> _errors = {};
+  final Map<String, Message?> _notices = {};
   bool _loaded = false;
 
   SessionManager() {
@@ -28,9 +29,9 @@ class SessionManager extends ChangeNotifier {
   bool get loaded => _loaded;
 
   bool isLoading(String id) => _busy.containsKey(id);
-  String? busyLabel(String id) => _busy[id];
-  String? getError(String id) => _errors[id];
-  String? getNotice(String id) => _notices[id];
+  String? busyLabel(String id) => _busy[id]?.call(currentStrings);
+  String? getError(String id) => _errors[id]?.call(currentStrings);
+  String? getNotice(String id) => _notices[id]?.call(currentStrings);
   TransferStats statsFor(String id) => _mounter.statsFor(id);
   int get pendingUploadsTotal => _mounter.pendingUploadsTotal;
   int get mountedCount => _remotes.where((r) => r.isMounted).length;
@@ -70,7 +71,7 @@ class SessionManager extends ChangeNotifier {
     }
   }
 
-  void _onExternalChange(String id, bool mounted, String? message) {
+  void _onExternalChange(String id, bool mounted, Message? message) {
     final idx = _remotes.indexWhere((r) => r.id == id);
     if (idx < 0) return;
     if (_busy.containsKey(id)) return; // kullanıcı işlemi sürüyor; sonucu o bildirecek
@@ -114,7 +115,7 @@ class SessionManager extends ChangeNotifier {
 
     final wasMounted = old.isMounted;
     if (wasMounted && connectionChanged) {
-      _busy[config.id] = 'Yeniden bağlanıyor…';
+      _busy[config.id] = (l) => l.reconnecting;
       notifyListeners();
       await _mounter.unmount(old);
       await _mounter.forget(old);
@@ -150,14 +151,14 @@ class SessionManager extends ChangeNotifier {
   }
 
   Future<void> deleteRemote(RemoteConfig config) async {
-    _busy[config.id] = 'Siliniyor…';
+    _busy[config.id] = (l) => l.deleting;
     notifyListeners();
     final current = _remotes.firstWhere((r) => r.id == config.id, orElse: () => config);
     if (current.isMounted) {
       final res = await _mounter.unmount(current);
       if (!res.success) {
         _busy.remove(config.id);
-        _errors[config.id] = 'Silinemedi: ${res.error}';
+        _errors[config.id] = (l) => l.deleteFailed(res.message?.call(l));
         notifyListeners();
         return;
       }
@@ -182,7 +183,7 @@ class SessionManager extends ChangeNotifier {
   }
 
   Future<void> mount(RemoteConfig config, {PasswordPrompt? onPasswordRequested}) async {
-    _busy[config.id] = 'Bağlanıyor…';
+    _busy[config.id] = (l) => l.connecting;
     _errors[config.id] = null;
     _notices[config.id] = null;
     notifyListeners();
@@ -194,7 +195,7 @@ class SessionManager extends ChangeNotifier {
         if (pwd == null || pwd.isEmpty) {
           final entered = await onPasswordRequested?.call(config);
           if (entered == null || entered.isEmpty) {
-            _errors[config.id] = 'Bağlanmak için parola gerekli.';
+            _errors[config.id] = (l) => l.needsPassword;
             return;
           }
           await KeychainService.savePassword(config.id, entered);
@@ -208,7 +209,7 @@ class SessionManager extends ChangeNotifier {
         final entered = await onPasswordRequested(config, reason: result.error);
         if (entered != null && entered.isNotEmpty) {
           await KeychainService.savePassword(config.id, entered);
-          _busy[config.id] = 'Bağlanıyor…';
+          _busy[config.id] = (l) => l.connecting;
           notifyListeners();
           result = await _mounter.mount(config);
         }
@@ -217,10 +218,10 @@ class SessionManager extends ChangeNotifier {
       if (result.success) {
         _setMounted(config.id, true);
       } else {
-        _errors[config.id] = result.error ?? 'Bağlama başarısız';
+        _errors[config.id] = result.message ?? (l) => l.connectFailed;
       }
     } catch (e) {
-      _errors[config.id] = e.toString();
+      _errors[config.id] = (_) => e.toString();
     } finally {
       _busy.remove(config.id);
       notifyListeners();
@@ -228,7 +229,7 @@ class SessionManager extends ChangeNotifier {
   }
 
   Future<void> unmount(RemoteConfig config) async {
-    _busy[config.id] = 'Ayrılıyor…';
+    _busy[config.id] = (l) => l.ejecting;
     _errors[config.id] = null;
     notifyListeners();
     try {
@@ -236,9 +237,9 @@ class SessionManager extends ChangeNotifier {
       if (result.success) {
         _setMounted(config.id, false);
         final pending = _mounter.statsFor(config.id).pendingUploads;
-        _notices[config.id] = pending > 0 ? '$pending dosyanın yüklemesi arka planda tamamlanıyor.' : null;
+        _notices[config.id] = pending > 0 ? (l) => l.finishingUploads(pending) : null;
       } else {
-        _errors[config.id] = result.error;
+        _errors[config.id] = result.message;
       }
     } finally {
       _busy.remove(config.id);

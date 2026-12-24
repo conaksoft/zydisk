@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../l10n/strings.dart';
 import '../theme/app_theme.dart';
 import '../services/setup_service.dart';
 
@@ -13,10 +14,10 @@ class SetupScreen extends StatefulWidget {
 }
 
 class _SetupScreenState extends State<SetupScreen> {
-  String _statusText = 'Başlatılıyor...';
+  Message _status = (l) => l.setupStarting;
   double? _progress;
   bool _hasError = false;
-  String _errorMessage = '';
+  Object _error = '';
 
   @override
   void initState() {
@@ -29,7 +30,7 @@ class _SetupScreenState extends State<SetupScreen> {
       await SetupService.ensureRcloneInstalled((status, progress) {
         if (mounted) {
           setState(() {
-            _statusText = status;
+            _status = status;
             _progress = progress;
           });
         }
@@ -45,7 +46,7 @@ class _SetupScreenState extends State<SetupScreen> {
       if (mounted) {
         setState(() {
           _hasError = true;
-          _errorMessage = e.toString();
+          _error = e;
         });
       }
     }
@@ -53,6 +54,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Scaffold(
       backgroundColor: AppTheme.bg,
       body: Center(
@@ -77,7 +79,7 @@ class _SetupScreenState extends State<SetupScreen> {
               ),
               const SizedBox(height: 24),
               Text(
-                'Sistem Gereksinimleri Yükleniyor',
+                l.setupTitle,
                 style: GoogleFonts.inter(
                   color: AppTheme.textPrimary,
                   fontSize: 16,
@@ -89,7 +91,7 @@ class _SetupScreenState extends State<SetupScreen> {
                 Column(
                   children: [
                     Text(
-                      'Hata oluştu:\n$_errorMessage',
+                      l.setupFailed(_error),
                       textAlign: TextAlign.center,
                       style: GoogleFonts.inter(
                         color: const Color(0xFFFF5F57),
@@ -101,8 +103,7 @@ class _SetupScreenState extends State<SetupScreen> {
                       onPressed: () {
                         setState(() {
                           _hasError = false;
-                          _errorMessage = '';
-                          _statusText = 'Yeniden deneniyor...';
+                          _status = (l) => l.setupRetrying;
                         });
                         _startSetup();
                       },
@@ -110,7 +111,7 @@ class _SetupScreenState extends State<SetupScreen> {
                         backgroundColor: AppTheme.surface,
                         foregroundColor: AppTheme.textPrimary,
                       ),
-                      child: const Text('Tekrar Dene'),
+                      child: Text(l.tryAgain),
                     )
                   ],
                 )
@@ -118,7 +119,7 @@ class _SetupScreenState extends State<SetupScreen> {
                 Column(
                   children: [
                     Text(
-                      _statusText,
+                      _status(l),
                       style: GoogleFonts.inter(
                         color: AppTheme.textMuted,
                         fontSize: 13,

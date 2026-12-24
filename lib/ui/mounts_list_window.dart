@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/strings.dart';
 import '../models/list_query.dart';
 import '../models/remote_config.dart';
 import '../services/mounter.dart';
@@ -115,6 +116,7 @@ class _MountsListWindowState extends State<MountsListWindow> {
   }
 
   Widget _buildToolbar(SessionManager session) {
+    final l = context.l10n;
     final mounted = session.mountedCount;
     final total = session.remotes.length;
     return Padding(
@@ -130,7 +132,7 @@ class _MountsListWindowState extends State<MountsListWindow> {
                 onChanged: (v) => setState(() => _query = _query.copyWith(search: v)),
                 style: AppTheme.text(13),
                 decoration: InputDecoration(
-                  hintText: 'Ara: ad, sunucu, kullanıcı, yol…  (⌘F)',
+                  hintText: l.searchHint,
                   prefixIcon: const Icon(Icons.search_rounded, size: 17, color: AppTheme.textMuted),
                   prefixIconConstraints: const BoxConstraints(minWidth: 36),
                   suffixIcon: _query.search.isEmpty
@@ -149,9 +151,14 @@ class _MountsListWindowState extends State<MountsListWindow> {
             ),
           ),
           const SizedBox(width: 10),
-          _StatusSegment(
-            value: _query.status,
-            counts: {StatusFilter.all: total, StatusFilter.mounted: mounted, StatusFilter.unmounted: total - mounted},
+          CompactSegments<StatusFilter>(
+            values: StatusFilter.values,
+            selected: _query.status,
+            labelOf: (f) => switch (f) {
+              StatusFilter.all => '${l.all} $total',
+              StatusFilter.mounted => '${l.connected} $mounted',
+              StatusFilter.unmounted => '${l.notConnected} ${total - mounted}',
+            },
             onChanged: (s) => _setQuery(_query.copyWith(status: s)),
           ),
           const SizedBox(width: 6),
@@ -161,7 +168,7 @@ class _MountsListWindowState extends State<MountsListWindow> {
           ),
           _MenuButton<SortMode>(
             icon: Icons.sort_rounded,
-            tooltip: 'Sırala: ${_query.sort.label}',
+            tooltip: l.sortBy(_query.sort.label),
             values: SortMode.values,
             selected: _query.sort,
             labelOf: (m) => m.label,
@@ -169,7 +176,7 @@ class _MountsListWindowState extends State<MountsListWindow> {
           ),
           _MenuButton<GroupMode>(
             icon: Icons.workspaces_outline,
-            tooltip: 'Grupla: ${_query.group.label}',
+            tooltip: l.groupBy(_query.group.label),
             values: GroupMode.values,
             selected: _query.group,
             active: _query.group != GroupMode.none,
@@ -182,6 +189,7 @@ class _MountsListWindowState extends State<MountsListWindow> {
   }
 
   Widget _buildList(SessionManager session) {
+    final l = context.l10n;
     final groups = _query.apply(session.remotes);
     final shown = groups.fold<int>(0, (a, g) => a + g.items.length);
 
@@ -192,12 +200,11 @@ class _MountsListWindowState extends State<MountsListWindow> {
           children: [
             const Icon(Icons.search_off_rounded, size: 34, color: AppTheme.textMuted),
             const SizedBox(height: 12),
-            Text('Eşleşen sürücü yok', style: AppTheme.text(15, weight: FontWeight.w600)),
+            Text(l.noMatches, style: AppTheme.text(15, weight: FontWeight.w600)),
             const SizedBox(height: 4),
-            Text('Aramayı veya filtreleri değiştirmeyi deneyin.',
-                style: AppTheme.text(12, color: AppTheme.textSecondary)),
+            Text(l.noMatchesHint, style: AppTheme.text(12, color: AppTheme.textSecondary)),
             const SizedBox(height: 14),
-            OutlinedButton(onPressed: _clearFilters, child: const Text('Filtreleri temizle')),
+            OutlinedButton(onPressed: _clearFilters, child: Text(l.clearFilters)),
           ],
         ),
       );
@@ -210,15 +217,14 @@ class _MountsListWindowState extends State<MountsListWindow> {
         padding: const EdgeInsets.only(bottom: 10),
         child: Row(
           children: [
-            Text('${session.remotes.length} sürücüden $shown tanesi gösteriliyor',
-                style: AppTheme.text(12, color: AppTheme.textMuted)),
+            Text(l.showing(shown, session.remotes.length), style: AppTheme.text(12, color: AppTheme.textMuted)),
             const SizedBox(width: 8),
             InkWell(
               borderRadius: BorderRadius.circular(6),
               onTap: _clearFilters,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Text('Temizle', style: AppTheme.text(12, weight: FontWeight.w500, color: AppTheme.accent)),
+                child: Text(l.clear, style: AppTheme.text(12, weight: FontWeight.w500, color: AppTheme.accent)),
               ),
             ),
           ],
@@ -230,7 +236,7 @@ class _MountsListWindowState extends State<MountsListWindow> {
       final collapsed = grouped && _collapsed.contains(g.key);
       if (grouped) {
         children.add(_GroupHeader(
-          title: g.title,
+          title: g.key.startsWith('status:') ? l.upper(g.title) : g.title.toUpperCase(),
           count: g.items.length,
           mounted: g.items.where((r) => r.isMounted).length,
           collapsed: collapsed,
@@ -254,56 +260,6 @@ class _MountsListWindowState extends State<MountsListWindow> {
   }
 }
 
-class _StatusSegment extends StatelessWidget {
-  final StatusFilter value;
-  final Map<StatusFilter, int> counts;
-  final ValueChanged<StatusFilter> onChanged;
-
-  const _StatusSegment({required this.value, required this.counts, required this.onChanged});
-
-  static const _labels = {StatusFilter.all: 'Tümü', StatusFilter.mounted: 'Bağlı', StatusFilter.unmounted: 'Bağlı değil'};
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 34,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final f in StatusFilter.values)
-            GestureDetector(
-              onTap: () => onChanged(f),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: f == value ? AppTheme.surfaceHover : Colors.transparent,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: f == value ? AppTheme.borderStrong : Colors.transparent),
-                  ),
-                  child: Text(
-                    '${_labels[f]} ${counts[f]}',
-                    style: AppTheme.text(12,
-                        weight: FontWeight.w500, color: f == value ? AppTheme.textPrimary : AppTheme.textSecondary),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ProtocolFilterButton extends StatelessWidget {
   final Set<RemoteType> selected;
   final ValueChanged<Set<RemoteType>> onChanged;
@@ -312,9 +268,10 @@ class _ProtocolFilterButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final active = selected.isNotEmpty;
     return PopupMenuButton<RemoteType?>(
-      tooltip: active ? 'Protokol: ${selected.map((t) => t.label).join(', ')}' : 'Protokole göre filtrele',
+      tooltip: active ? '${l.protocol}: ${selected.map((t) => t.label).join(', ')}' : l.filterByProtocol,
       offset: const Offset(0, 38),
       icon: Badge(
         isLabelVisible: active,
@@ -349,7 +306,7 @@ class _ProtocolFilterButton extends StatelessWidget {
           PopupMenuItem<RemoteType?>(
             value: null,
             height: 36,
-            child: Text('Tüm protokoller', style: AppTheme.text(13, color: AppTheme.accent)),
+            child: Text(l.allProtocols, style: AppTheme.text(13, color: AppTheme.accent)),
           ),
         ],
       ],
@@ -435,7 +392,7 @@ class _GroupHeader extends StatelessWidget {
             const SizedBox(width: 4),
             Flexible(
               child: Text(
-                title.toUpperCase(),
+                title,
                 overflow: TextOverflow.ellipsis,
                 style: AppTheme.text(11, weight: FontWeight.w600, color: AppTheme.textSecondary)
                     .copyWith(letterSpacing: 0.8),
@@ -443,7 +400,7 @@ class _GroupHeader extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Text(
-              mounted > 0 ? '$count · $mounted bağlı' : '$count',
+              mounted > 0 ? '$count · ${context.l10n.connectedCount(mounted)}' : '$count',
               style: AppTheme.text(11, color: AppTheme.textMuted),
             ),
           ],
@@ -459,6 +416,7 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final total = session.remotes.length;
     final mounted = session.mountedCount;
     return Padding(
@@ -469,10 +427,10 @@ class _Header extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Sürücüler', style: AppTheme.text(20, weight: FontWeight.w700)),
+                Text(l.drives, style: AppTheme.text(20, weight: FontWeight.w700)),
                 const SizedBox(height: 2),
                 Text(
-                  total == 0 ? 'Henüz bağlantı yok' : '$total bağlantı · $mounted bağlı',
+                  total == 0 ? l.noConnections : '${l.connections(total)} · ${l.connectedCount(mounted)}',
                   style: AppTheme.text(12, color: AppTheme.textMuted),
                 ),
               ],
@@ -480,14 +438,14 @@ class _Header extends StatelessWidget {
           ),
           GhostIconButton(
             icon: Icons.settings_rounded,
-            tooltip: 'Ayarlar (⌘,)',
+            tooltip: '${l.settings} (⌘,)',
             onPressed: () => openSettings(context),
           ),
           const SizedBox(width: 8),
           ElevatedButton.icon(
             onPressed: () => openAddRemote(context),
             icon: const Icon(Icons.add_rounded, size: 16),
-            label: const Text('Yeni Bağlantı'),
+            label: Text(l.newConnection),
           ),
         ],
       ),
@@ -500,6 +458,7 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -514,10 +473,10 @@ class _EmptyState extends StatelessWidget {
             child: const Icon(Icons.dns_rounded, size: 30, color: AppTheme.accent),
           ),
           const SizedBox(height: 18),
-          Text('İlk sürücünü ekle', style: AppTheme.text(16, weight: FontWeight.w600)),
+          Text(l.addFirstDrive, style: AppTheme.text(16, weight: FontWeight.w600)),
           const SizedBox(height: 6),
           Text(
-            'SFTP, FTP/FTPS veya S3 uyumlu bir depolamayı\nFinder\'da yerel bir disk gibi kullan.',
+            l.addFirstDriveHint,
             textAlign: TextAlign.center,
             style: AppTheme.text(13, color: AppTheme.textSecondary, height: 1.5),
           ),
@@ -525,7 +484,7 @@ class _EmptyState extends StatelessWidget {
           ElevatedButton.icon(
             onPressed: () => openAddRemote(context),
             icon: const Icon(Icons.add_rounded, size: 16),
-            label: const Text('Yeni Bağlantı'),
+            label: Text(l.newConnection),
           ),
         ],
       ),
@@ -546,6 +505,7 @@ class _RemoteCardState extends State<_RemoteCard> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final session = context.watch<SessionManager>();
     final config = widget.config;
     final busy = session.busyLabel(config.id);
@@ -599,9 +559,9 @@ class _RemoteCardState extends State<_RemoteCard> {
                           _StatusPill(config: config, busy: busy, stats: stats),
                           if (config.autoMount) ...[
                             const SizedBox(width: 6),
-                            const Tooltip(
-                              message: 'Açılışta otomatik bağlanır',
-                              child: Icon(Icons.bolt_rounded, size: 14, color: AppTheme.textMuted),
+                            Tooltip(
+                              message: l.connectsAutomatically,
+                              child: const Icon(Icons.bolt_rounded, size: 14, color: AppTheme.textMuted),
                             ),
                           ],
                         ],
@@ -646,10 +606,10 @@ class _RemoteCardState extends State<_RemoteCard> {
                     ),
                     ActionChipButton(
                       icon: Icons.refresh_rounded,
-                      label: 'Yenile',
+                      label: l.refresh,
                       onTap: () async {
                         await session.refresh(config);
-                        if (context.mounted) showToast(context, 'Klasör listesi yenilendi');
+                        if (context.mounted) showToast(context, l.listRefreshed);
                       },
                     ),
                     const SizedBox(width: 4),
@@ -682,6 +642,7 @@ class _StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     late final Color color;
     late final String label;
     Widget? leading;
@@ -692,15 +653,15 @@ class _StatusPill extends StatelessWidget {
       leading = const SizedBox(width: 9, height: 9, child: CircularProgressIndicator(strokeWidth: 1.5, color: AppTheme.accent));
     } else if (!stats.idle) {
       color = AppTheme.accent;
-      final speed = stats.speed > 0 ? ' · ${formatSpeed(stats.speed)}' : '';
-      label = '${stats.pendingUploads} yükleniyor$speed';
+      final speed = stats.speed > 0 ? ' · ${formatSpeed(l, stats.speed)}' : '';
+      label = '${l.uploading(stats.pendingUploads)}$speed';
       leading = const Icon(Icons.arrow_upward_rounded, size: 11, color: AppTheme.accent);
     } else if (config.isMounted) {
       color = AppTheme.success;
-      label = 'Bağlı';
+      label = l.connected;
     } else {
       color = AppTheme.textMuted;
-      label = 'Bağlı değil';
+      label = l.notConnected;
     }
 
     return Container(
@@ -731,13 +692,14 @@ class _MountButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = context.read<SessionManager>();
     final mounted = config.isMounted;
+    final l = context.l10n;
     return SizedBox(
       height: 34,
       child: mounted
           ? OutlinedButton.icon(
               onPressed: busy ? null : () => session.toggleMount(config),
               icon: const Icon(Icons.eject_rounded, size: 16),
-              label: const Text('Ayır'),
+              label: Text(l.eject),
               style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12)),
             )
           : ElevatedButton.icon(
@@ -748,7 +710,7 @@ class _MountButton extends StatelessWidget {
                         onPasswordRequested: (c, {reason}) => promptForPassword(context, c, reason: reason),
                       ),
               icon: const Icon(Icons.power_settings_new_rounded, size: 16),
-              label: const Text('Bağla'),
+              label: Text(l.connect),
               style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14)),
             ),
     );
@@ -762,10 +724,11 @@ class _MoreMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final session = context.read<SessionManager>();
     return PopupMenuButton<String>(
       enabled: !disabled,
-      tooltip: 'Diğer',
+      tooltip: l.more,
       icon: const Icon(Icons.more_vert_rounded, size: 18, color: AppTheme.textSecondary),
       offset: const Offset(0, 36),
       onSelected: (v) async {
@@ -779,24 +742,22 @@ class _MoreMenu extends StatelessWidget {
           case 'clean':
             final ok = await confirmDialog(
               context,
-              title: 'Sunucuyu temizle',
-              message: '"${config.name}" üzerindeki tüm ._* (AppleDouble), .DS_Store ve .apdisk dosyaları '
-                  'kalıcı olarak silinecek. Büyük sunucularda bu işlem biraz sürebilir.',
-              confirmLabel: 'Temizle',
+              title: l.cleanServerTitle,
+              message: l.cleanServerMessage(config.name),
+              confirmLabel: l.cleanUp,
               destructive: true,
             );
             if (!ok || !context.mounted) return;
-            showToast(context, 'Sunucu taranıyor…');
+            showToast(context, l.scanningServer);
             final msg = await session.cleanRemoteJunk(config);
             if (context.mounted) showToast(context, msg);
             break;
           case 'delete':
             final ok = await confirmDialog(
               context,
-              title: 'Bağlantıyı sil',
-              message: '"${config.name}" silinsin mi? Kayıtlı parolası da anahtar zincirinden kaldırılır. '
-                  'Sunucudaki dosyalarınız etkilenmez.',
-              confirmLabel: 'Sil',
+              title: l.deleteTitle,
+              message: l.deleteMessage(config.name),
+              confirmLabel: l.delete,
               destructive: true,
             );
             if (ok) await session.deleteRemote(config);
@@ -804,15 +765,15 @@ class _MoreMenu extends StatelessWidget {
         }
       },
       itemBuilder: (_) => [
-        _item('edit', Icons.edit_rounded, 'Düzenle'),
+        _item('edit', Icons.edit_rounded, l.edit),
         CheckedPopupMenuItem(
           value: 'auto',
           checked: config.autoMount,
-          child: Text('Açılışta otomatik bağlan', style: AppTheme.text(13)),
+          child: Text(l.connectAutomatically, style: AppTheme.text(13)),
         ),
-        _item('clean', Icons.cleaning_services_rounded, 'Sunucudaki ._ dosyalarını temizle'),
+        _item('clean', Icons.cleaning_services_rounded, l.cleanServer),
         const PopupMenuDivider(),
-        _item('delete', Icons.delete_outline_rounded, 'Sil', color: AppTheme.danger),
+        _item('delete', Icons.delete_outline_rounded, l.delete, color: AppTheme.danger),
       ],
     );
   }
@@ -838,13 +799,14 @@ class _CopyablePath extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Tooltip(
-      message: 'Yolu kopyala',
+      message: l.copyPath,
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: () {
           Clipboard.setData(ClipboardData(text: path));
-          showToast(context, 'Kopyalandı: $path');
+          showToast(context, l.copied(path));
         },
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),

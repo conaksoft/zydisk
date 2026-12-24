@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/strings.dart';
 import '../models/remote_config.dart';
 import '../theme/app_theme.dart';
 
@@ -40,7 +41,7 @@ Future<bool> confirmDialog(
         child: Text(message, style: AppTheme.text(13, color: AppTheme.textSecondary, height: 1.5)),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ctx.l10n.cancel)),
         ElevatedButton(
           style: destructive
               ? ElevatedButton.styleFrom(backgroundColor: AppTheme.danger, foregroundColor: Colors.white)
@@ -59,11 +60,12 @@ Future<String?> promptForPassword(BuildContext context, RemoteConfig config, {St
   final ctrl = TextEditingController();
   var obscure = true;
   final isS3 = config.type == RemoteType.s3;
+  final l = context.l10n;
   return showDialog<String>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) => AlertDialog(
-        title: Text(isS3 ? 'Secret Key gerekli' : 'Parola gerekli', style: AppTheme.text(16, weight: FontWeight.w600)),
+        title: Text(isS3 ? l.secretKeyRequired : l.passwordRequired, style: AppTheme.text(16, weight: FontWeight.w600)),
         content: SizedBox(
           width: 360,
           child: Column(
@@ -71,8 +73,9 @@ Future<String?> promptForPassword(BuildContext context, RemoteConfig config, {St
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '"${config.name}" (${config.endpointLabel}) için ${isS3 ? 'secret access key' : 'parolayı'} girin. '
-                'Anahtar zincirinize güvenle kaydedilir.',
+                isS3
+                    ? l.enterSecretKey(config.name, config.endpointLabel)
+                    : l.enterPassword(config.name, config.endpointLabel),
                 style: AppTheme.text(13, color: AppTheme.textSecondary, height: 1.5),
               ),
               if (reason != null) ...[
@@ -86,7 +89,7 @@ Future<String?> promptForPassword(BuildContext context, RemoteConfig config, {St
                 autofocus: true,
                 style: AppTheme.text(13),
                 decoration: InputDecoration(
-                  labelText: isS3 ? 'Secret Access Key' : 'Parola',
+                  labelText: isS3 ? 'Secret Access Key' : l.password,
                   suffixIcon: IconButton(
                     icon: Icon(obscure ? Icons.visibility_rounded : Icons.visibility_off_rounded, size: 18),
                     color: AppTheme.textMuted,
@@ -99,8 +102,8 @@ Future<String?> promptForPassword(BuildContext context, RemoteConfig config, {St
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Kaydet ve Bağla')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.cancel)),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: Text(l.saveAndConnect)),
         ],
       ),
     ),
@@ -172,8 +175,64 @@ class ActionChipButton extends StatelessWidget {
   }
 }
 
-String formatSpeed(double bytesPerSec) {
-  if (bytesPerSec < 1024) return '${bytesPerSec.toStringAsFixed(0)} B/sn';
-  if (bytesPerSec < 1024 * 1024) return '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/sn';
-  return '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/sn';
+/// Yan yana kısa seçenekler (durum filtresi, dil seçimi).
+class CompactSegments<T> extends StatelessWidget {
+  final List<T> values;
+  final T selected;
+  final String Function(T) labelOf;
+  final ValueChanged<T> onChanged;
+
+  const CompactSegments({
+    super.key,
+    required this.values,
+    required this.selected,
+    required this.labelOf,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final v in values)
+            GestureDetector(
+              onTap: () => onChanged(v),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: v == selected ? AppTheme.surfaceHover : Colors.transparent,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: v == selected ? AppTheme.borderStrong : Colors.transparent),
+                  ),
+                  child: Text(
+                    labelOf(v),
+                    style: AppTheme.text(12,
+                        weight: FontWeight.w500, color: v == selected ? AppTheme.textPrimary : AppTheme.textSecondary),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+String formatSpeed(Strings l, double bytesPerSec) {
+  if (bytesPerSec < 1024) return l.perSecond('${bytesPerSec.toStringAsFixed(0)} B');
+  if (bytesPerSec < 1024 * 1024) return l.perSecond('${(bytesPerSec / 1024).toStringAsFixed(0)} KB');
+  return l.perSecond('${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB');
 }

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'l10n/strings.dart';
 import 'models/remote_config.dart';
 import 'services/app_settings.dart';
 import 'services/daemon_client.dart';
@@ -36,11 +38,14 @@ void main() async {
     await windowManager.focus();
   });
 
+  final settings = AppSettings();
+  await settings.loadLanguage();
+
   runApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => SessionManager()),
-        ChangeNotifierProvider(create: (_) => AppSettings()),
+        ChangeNotifierProvider.value(value: settings),
       ],
       child: const ZyDiskApp(),
     ),
@@ -80,6 +85,7 @@ class _ZyDiskAppState extends State<ZyDiskApp> with WindowListener {
 
   Future<void> _initTray() async {
     final session = context.read<SessionManager>();
+    final settings = context.read<AppSettings>();
     _trayMenu = TrayMenuManager(
       session: session,
       onOpenWindow: _showWindow,
@@ -93,6 +99,14 @@ class _ZyDiskAppState extends State<ZyDiskApp> with WindowListener {
     );
     await _trayMenu!.init();
     session.addListener(() => _trayMenu?.refresh());
+    settings.addListener(_updateMenuLanguage);
+    _updateMenuLanguage();
+  }
+
+  /// Menü çubuğu simgesinin menüsü ile üstteki uygulama menüsü Flutter dışında olduğundan ayrıca çevrilir.
+  void _updateMenuLanguage() {
+    _trayMenu?.refresh();
+    DaemonClient.setMenuLanguage(currentStrings.code);
   }
 
   Future<void> _onSetupComplete() async {
@@ -136,8 +150,12 @@ class _ZyDiskAppState extends State<ZyDiskApp> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
+    final language = context.select<AppSettings, String>((_) => currentStrings.code);
     return MaterialApp(
       title: 'ZyDisk',
+      locale: Locale(language),
+      supportedLocales: const [Locale('en'), Locale('tr')],
+      localizationsDelegates: const [StringsDelegate(), ...GlobalMaterialLocalizations.delegates],
       theme: AppTheme.darkTheme,
       debugShowCheckedModeBanner: false,
       home: Stack(
@@ -155,6 +173,7 @@ class _QuitOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final pending = context.watch<SessionManager>().pendingUploadsTotal;
     return Positioned.fill(
       child: ColoredBox(
@@ -170,11 +189,10 @@ class _QuitOverlay extends StatelessWidget {
                 children: [
                   const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
                   const SizedBox(height: 14),
-                  Text('Sürücüler güvenle ayrılıyor…', style: AppTheme.text(14, weight: FontWeight.w600)),
+                  Text(l.ejectingSafely, style: AppTheme.text(14, weight: FontWeight.w600)),
                   if (pending > 0) ...[
                     const SizedBox(height: 4),
-                    Text('$pending dosyanın yüklemesi bekleniyor',
-                        style: AppTheme.text(12, color: AppTheme.textSecondary)),
+                    Text(l.waitingForUploads(pending), style: AppTheme.text(12, color: AppTheme.textSecondary)),
                   ],
                 ],
               ),
@@ -248,6 +266,7 @@ class _StatusBarState extends State<_StatusBar> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final session = context.watch<SessionManager>();
     final mounted = session.mountedCount;
     final pending = session.pendingUploadsTotal;
@@ -271,19 +290,19 @@ class _StatusBarState extends State<_StatusBar> {
           ),
           const SizedBox(width: 7),
           Text(
-            mounted > 0 ? '$mounted sürücü bağlı' : 'Bağlı sürücü yok',
+            mounted > 0 ? l.drivesConnected(mounted) : l.noDrivesConnected,
             style: AppTheme.text(11, color: AppTheme.textMuted),
           ),
           if (pending > 0) ...[
             const SizedBox(width: 12),
             const Icon(Icons.arrow_upward_rounded, size: 11, color: AppTheme.accent),
             const SizedBox(width: 3),
-            Text('$pending dosya yükleniyor', style: AppTheme.text(11, color: AppTheme.accent)),
+            Text(l.uploadingFiles(pending), style: AppTheme.text(11, color: AppTheme.accent)),
           ],
           const Spacer(),
           _link('conaksoft.com', 'https://conaksoft.com'),
           const SizedBox(width: 14),
-          _link('$_version · Güncellemeler', 'https://github.com/conaksoft/zydisk/releases'),
+          _link('$_version · ${l.updates}', 'https://github.com/conaksoft/zydisk/releases'),
         ],
       ),
     );

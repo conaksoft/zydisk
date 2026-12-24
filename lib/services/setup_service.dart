@@ -1,15 +1,16 @@
 import 'dart:io';
 
+import '../l10n/strings.dart';
 import 'mounter.dart';
 
 class SetupService {
-  static Future<void> ensureRcloneInstalled(Function(String, double?) onProgress) async {
+  static Future<void> ensureRcloneInstalled(void Function(Message, double?) onProgress) async {
     final rcloneFile = File(Mounter.rcloneBin);
     if (await rcloneFile.exists()) {
       return; // Already installed
     }
 
-    onProgress('Sistem mimarisi kontrol ediliyor...', null);
+    onProgress((l) => l.setupCheckingMac, null);
     
     // Detect architecture
     final uname = await Process.run('uname', ['-m']);
@@ -23,7 +24,7 @@ class SetupService {
     final tempZip = '/tmp/rclone.zip';
     final tempExtract = '/tmp/rclone_extract';
     
-    onProgress('rclone indiriliyor...', 0.0);
+    onProgress((l) => l.setupDownloading, 0.0);
     
     // Download using HttpClient
     final client = HttpClient();
@@ -41,7 +42,7 @@ class SetupService {
         sink.add(chunk);
         downloaded += chunk.length;
         if (contentLength > 0) {
-          onProgress('rclone indiriliyor...', downloaded / contentLength);
+          onProgress((l) => l.setupDownloading, downloaded / contentLength);
         }
       }
       await sink.close();
@@ -49,7 +50,7 @@ class SetupService {
       client.close();
     }
     
-    onProgress('Dosyalar çıkartılıyor...', null);
+    onProgress((l) => l.setupUnpacking, null);
     
     // Clean and create extract dir
     final extractDir = Directory(tempExtract);
@@ -61,7 +62,7 @@ class SetupService {
     // Unzip
     await Process.run('unzip', ['-o', tempZip, '-d', tempExtract]);
     
-    onProgress('İzinler ayarlanıyor...', null);
+    onProgress((l) => l.setupPermissions, null);
     
     // Find the binary inside the extracted folder
     final entities = await extractDir.list(recursive: true).toList();
@@ -75,7 +76,7 @@ class SetupService {
     }
     
     if (binaryFile == null) {
-      throw Exception('İndirilen zip dosyasında rclone bulunamadı.');
+      throw LocalizedException((l) => l.setupRcloneMissing);
     }
     
     // Ensure bin folder exists
@@ -100,6 +101,6 @@ class SetupService {
       await Directory(tempExtract).delete(recursive: true);
     } catch (_) {}
     
-    onProgress('Kurulum tamamlandı.', 1.0);
+    onProgress((l) => l.setupDone, 1.0);
   }
 }

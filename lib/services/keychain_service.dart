@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../l10n/strings.dart';
 
 /// macOS Keychain entegrasyon servisi.
 /// flutter_secure_storage yerine doğrudan macOS 'security' CLI kullanır
@@ -18,7 +19,7 @@ class KeychainService {
     await p.stderr.drain<void>();
     final code = await p.exitCode;
     if (code != 0) {
-      throw Exception('Parola anahtar zincirine kaydedilemedi ($code)');
+      throw LocalizedException((l) => l.keychainSaveFailed(code));
     }
   }
 

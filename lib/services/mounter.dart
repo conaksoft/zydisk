@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import '../l10n/strings.dart';
 import '../models/remote_config.dart';
 import 'config_builder.dart';
 import 'daemon_client.dart';
@@ -13,18 +14,21 @@ enum MountErrorKind { auth, network, daemon, busy, other }
 
 class MountResult {
   final bool success;
-  final String? error;
+  final Message? message;
   final MountErrorKind? kind;
   final String? mountPoint;
 
   MountResult.ok(this.mountPoint)
       : success = true,
-        error = null,
+        message = null,
         kind = null;
 
-  MountResult.fail(this.error, [this.kind = MountErrorKind.other])
+  MountResult.fail(Message this.message, [this.kind = MountErrorKind.other])
       : success = false,
         mountPoint = null;
+
+  /// Hata metni, etkin dilde.
+  String? get error => message?.call(currentStrings);
 }
 
 /// Bir uzak için canlı aktarım bilgisi (rclone rc üzerinden).
@@ -123,7 +127,7 @@ class Mounter {
   Directory? _supportDir;
 
   /// Bağlantı durumu dışarıdan değiştiğinde (Finder'dan çıkarma, yeniden bağlanma vb.) çağrılır.
-  void Function(String remoteId, bool mounted, String? message)? onStateChanged;
+  void Function(String remoteId, bool mounted, Message? message)? onStateChanged;
   void Function()? onStatsChanged;
 
   /// AppleDouble (._*) ve .DS_Store dosyalarını sunucudan otomatik temizle.
@@ -246,20 +250,14 @@ class Mounter {
     final mountPoint = getMountPoint(config);
 
     if ((await mountedNfsPoints()).contains(mountPoint)) {
-      return MountResult.fail('$mountPoint zaten bağlı.', MountErrorKind.busy);
+      return MountResult.fail((l) => l.alreadyConnected(mountPoint), MountErrorKind.busy);
     }
     if (await _isForeignVolume(mountPoint)) {
-      return MountResult.fail(
-        '"${config.name}" adında başka bir birim zaten var. Bağlantıya farklı bir ad verin.',
-        MountErrorKind.busy,
-      );
+      return MountResult.fail((l) => l.nameUsedByVolume(config.name), MountErrorKind.busy);
     }
 
     if (!await DaemonClient.ensureReady()) {
-      return MountResult.fail(
-        'Arka plan servisi kurulamadı. Ayarlar > Arka Plan Servisi bölümünden yeniden deneyin.',
-        MountErrorKind.daemon,
-      );
+      return MountResult.fail((l) => l.helperNotInstalled, MountErrorKind.daemon);
     }
 
     // Ayrılmış ama yüklemesi süren bir sunucu varsa onu yeniden kullan.
@@ -279,8 +277,8 @@ class Mounter {
       await DaemonClient.mount(port: session.port, mountPoint: mountPoint);
     } catch (e) {
       await _stopSession(session);
-      final msg = e is Exception ? _platformMessage(e) : e.toString();
-      return MountResult.fail('Bağlama başarısız: $msg', MountErrorKind.daemon);
+      final reason = DaemonClient.errorMessage(e);
+      return MountResult.fail((l) => l.connectFailedWith(reason(l)), MountErrorKind.daemon);
     }
 
     session.draining = false;
@@ -298,13 +296,12 @@ class Mounter {
 
     if ((await mountedNfsPoints()).contains(mountPoint)) {
       if (!await DaemonClient.ensureReady()) {
-        return MountResult.fail('Arka plan servisi kullanılamıyor.', MountErrorKind.daemon);
+        return MountResult.fail((l) => l.helperUnavailable, MountErrorKind.daemon);
       }
       try {
         await DaemonClient.unmount(mountPoint: mountPoint, force: force);
       } catch (e) {
-        final msg = e is Exception ? _platformMessage(e) : e.toString();
-        return MountResult.fail(msg, MountErrorKind.busy);
+        return MountResult.fail(DaemonClient.errorMessage(e), MountErrorKind.busy);
       }
     }
 
@@ -376,9 +373,9 @@ class Mounter {
     final out = '${result.stdout}\n${result.stderr}';
     final deleted = RegExp(r': Deleted').allMatches(out).length;
     if (result.exitCode != 0) {
-      return 'Temizlik tamamlanamadı: ${_lastError(out) ?? 'bilinmeyen hata'}';
+      return currentStrings.cleanFailed(_lastError(out));
     }
-    return deleted == 0 ? 'Temizlenecek dosya bulunamadı.' : '$deleted gereksiz dosya silindi.';
+    return currentStrings.cleaned(deleted);
   }
 
   /// Kaydetmeden önce bağlantıyı dener. Başarılıysa null, değilse hata mesajı döner.
@@ -394,10 +391,10 @@ class Mounter {
         environment: env,
       ).timeout(const Duration(seconds: 30));
       if (result.exitCode == 0) return null;
-      final err = _lastError('${result.stderr}') ?? 'Bağlantı başarısız (${result.exitCode})';
-      return _classify(err).error;
+      final err = _lastError('${result.stderr}');
+      return err == null ? currentStrings.testFailed(result.exitCode) : _classify(err).error;
     } on TimeoutException {
-      return 'Sunucu 30 saniye içinde yanıt vermedi.';
+      return currentStrings.serverTimedOut;
     }
   }
 
@@ -421,7 +418,7 @@ class Mounter {
     if (config.needsSecret) {
       password = await KeychainService.getPassword(config.id);
       if (password == null || password.isEmpty) {
-        return (session: null, error: MountResult.fail('Parola gerekli.', MountErrorKind.auth));
+        return (session: null, error: MountResult.fail((l) => l.needsPassword, MountErrorKind.auth));
       }
     }
 
@@ -454,9 +451,9 @@ class Mounter {
     }, timeout: const Duration(seconds: 30));
     if (probe == null || probe['error'] != null) {
       final logErr = await _readLogError(session);
-      final msg = (probe?['error'] as String?) ?? logErr ?? 'Sunucuya bağlanılamadı.';
+      final msg = (probe?['error'] as String?) ?? logErr;
       await _killPid(session.pid);
-      return (session: null, error: _classify(msg));
+      return (session: null, error: msg == null ? MountResult.fail((l) => l.serverConnectFailed) : _classify(msg));
     }
 
     return (session: session, error: null);
@@ -510,7 +507,7 @@ class Mounter {
         mode: ProcessStartMode.detached,
       );
     } catch (e) {
-      return MountResult.fail('rclone başlatılamadı: $e');
+      return MountResult.fail((l) => l.rcloneStartFailed(e));
     }
     s.pid = proc.pid;
 
@@ -524,13 +521,13 @@ class Mounter {
         return null;
       }
       if (!await _isRclone(s.pid)) {
-        final err = await _readLogError(s) ?? 'rclone beklenmedik şekilde kapandı.';
-        return _classify(err);
+        final err = await _readLogError(s);
+        return err == null ? MountResult.fail((l) => l.rcloneQuit) : _classify(err);
       }
       await Future.delayed(const Duration(milliseconds: 150));
     }
     await _killPid(s.pid);
-    return MountResult.fail('rclone NFS sunucusu zamanında başlamadı.', MountErrorKind.network);
+    return MountResult.fail((l) => l.rcloneTimedOut, MountErrorKind.network);
   }
 
   Future<void> _restartServer(_Session s, {required String reason}) async {
@@ -549,7 +546,7 @@ class Mounter {
     if (err == null) {
       onStateChanged?.call(s.remoteId, true, null);
     } else {
-      onStateChanged?.call(s.remoteId, true, 'Yeniden bağlanılamadı: ${err.error}');
+      onStateChanged?.call(s.remoteId, true, (l) => l.reconnectFailed(err.message?.call(l)));
     }
   }
 
@@ -815,12 +812,6 @@ class Mounter {
     return lines.last.replaceFirst(RegExp(r'^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} '), '').trim();
   }
 
-  static String _platformMessage(Exception e) {
-    final s = e.toString();
-    final m = RegExp(r'PlatformException\([^,]*, ([^,]*)').firstMatch(s);
-    return m?.group(1) ?? s;
-  }
-
   @visibleForTesting
   static MountResult classifyError(String raw) => _classify(raw);
 
@@ -834,19 +825,19 @@ class Mounter {
         l.contains('signaturedoesnotmatch') ||
         l.contains('access denied') ||
         l.contains('authentication failed')) {
-      return MountResult.fail('Kimlik doğrulama başarısız. Kullanıcı adı/parolayı kontrol edin.', MountErrorKind.auth);
+      return MountResult.fail((l) => l.authFailed, MountErrorKind.auth);
     }
     if (l.contains('no such host') ||
         l.contains('connection refused') ||
         l.contains('i/o timeout') ||
         l.contains('network is unreachable') ||
         l.contains('timeout')) {
-      return MountResult.fail('Sunucuya ulaşılamadı: $raw', MountErrorKind.network);
+      return MountResult.fail((l) => l.serverUnreachable(raw), MountErrorKind.network);
     }
     if (l.contains('directory not found') || l.contains('not found')) {
-      return MountResult.fail('Uzak klasör bulunamadı: $raw');
+      return MountResult.fail((l) => l.folderNotFound(raw));
     }
-    return MountResult.fail(raw);
+    return MountResult.fail((_) => raw);
   }
 
   // ---------------------------------------------------------------------------

@@ -50,8 +50,10 @@ class AppDelegate: FlutterAppDelegate {
             case "bundledDaemonVersion":
                 result(ZyDiskDaemonVersion)
             case "authenticate":
-                let reason = args["reason"] as? String ?? "ZyDisk kimliğinizi doğrulamak istiyor."
-                self.authenticate(reason: reason, result: result)
+                guard let reason = args["reason"] as? String, let usePassword = args["usePassword"] as? String else {
+                    result(FlutterError(code: "INVALID_ARGS", message: "reason/usePassword eksik", details: nil)); return
+                }
+                self.authenticate(reason: reason, usePassword: usePassword, result: result)
             case "biometryAvailable":
                 let ctx = LAContext()
                 result(ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil))
@@ -64,6 +66,9 @@ class AppDelegate: FlutterAppDelegate {
             case "setLaunchAtLogin":
                 let enabled = args["enabled"] as? Bool ?? false
                 self.setLaunchAtLogin(enabled, result: result)
+            case "setMenuLanguage":
+                self.translateMenu(NSApp.mainMenu, turkish: args["code"] as? String == "tr")
+                result(nil)
             case "quitNow":
                 result(nil)
                 self.allowTerminate = true
@@ -116,7 +121,7 @@ class AppDelegate: FlutterAppDelegate {
                 if success {
                     result(true)
                 } else {
-                    result(FlutterError(code: "DAEMON_FAILED", message: message ?? "Bilinmeyen hata", details: nil))
+                    result(FlutterError(code: "DAEMON_FAILED", message: message, details: nil))
                 }
             }
         }
@@ -142,9 +147,9 @@ class AppDelegate: FlutterAppDelegate {
     // MARK: - Touch ID / parola
 
     /// Touch ID varsa parmak izi, yoksa (veya iptal edilirse) Mac oturum parolası ister.
-    private func authenticate(reason: String, result: OnceResult) {
+    private func authenticate(reason: String, usePassword: String, result: OnceResult) {
         let ctx = LAContext()
-        ctx.localizedFallbackTitle = "Parola Kullan"
+        ctx.localizedFallbackTitle = usePassword
         var error: NSError?
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             // Bu Mac'te ne Touch ID ne de parola tabanlı doğrulama kullanılabiliyor; engelleme.
@@ -170,6 +175,78 @@ class AppDelegate: FlutterAppDelegate {
             result(SMAppService.mainApp.status == .enabled)
         } catch {
             result(FlutterError(code: "LOGIN_ITEM", message: error.localizedDescription, details: nil))
+        }
+    }
+
+    // MARK: - Uygulama menüsünün dili
+
+    /// MainMenu.xib'deki başlıklar ve macOS uygulamalarında kullanılan Türkçeleri.
+    /// macOS 13 ve sonrası "Preferences…" başlığını kendisi "Settings…" yapar.
+    private static let menuTitles: [(english: String, turkish: String)] = [
+        ("About ZyDisk", "ZyDisk Hakkında"),
+        ("Settings…", "Ayarlar…"),
+        ("Preferences…", "Ayarlar…"),
+        ("Services", "Servisler"),
+        ("Hide ZyDisk", "ZyDisk’i Gizle"),
+        ("Hide Others", "Diğerlerini Gizle"),
+        ("Show All", "Tümünü Göster"),
+        ("Quit ZyDisk", "ZyDisk’ten Çık"),
+        ("Edit", "Düzen"),
+        ("Undo", "Geri Al"),
+        ("Redo", "Yinele"),
+        ("Cut", "Kes"),
+        ("Copy", "Kopyala"),
+        ("Paste", "Yapıştır"),
+        ("Paste and Match Style", "Yapıştır ve Stili Eşleştir"),
+        ("Delete", "Sil"),
+        ("Select All", "Tümünü Seç"),
+        ("Find", "Bul"),
+        ("Find…", "Bul…"),
+        ("Find and Replace…", "Bul ve Değiştir…"),
+        ("Find Next", "Sonrakini Bul"),
+        ("Find Previous", "Öncekini Bul"),
+        ("Use Selection for Find", "Bul İçin Seçimi Kullan"),
+        ("Jump to Selection", "Seçime Git"),
+        ("Spelling and Grammar", "Yazım ve Dilbilgisi Denetimi"),
+        ("Show Spelling and Grammar", "Yazım ve Dilbilgisi Denetimini Göster"),
+        ("Check Document Now", "Belgeyi Şimdi Denetle"),
+        ("Check Spelling While Typing", "Yazarken Yazım Denetimi Yap"),
+        ("Check Grammar With Spelling", "Yazım ve Dilbilgisi Denetimi Yap"),
+        ("Correct Spelling Automatically", "Yazım Hatalarını Otomatik Düzelt"),
+        ("Substitutions", "Değişimler"),
+        ("Show Substitutions", "Değişimleri Göster"),
+        ("Smart Copy/Paste", "Akıllı Kopyala/Yapıştır"),
+        ("Smart Quotes", "Akıllı Tırnaklar"),
+        ("Smart Dashes", "Akıllı Tireler"),
+        ("Smart Links", "Akıllı Bağlantılar"),
+        ("Data Detectors", "Veri Algılayıcıları"),
+        ("Text Replacement", "Metin Değişimi"),
+        ("Transformations", "Dönüşümler"),
+        ("Make Upper Case", "Büyük Harf Yap"),
+        ("Make Lower Case", "Küçük Harf Yap"),
+        ("Capitalize", "Baş Harfleri Büyük Yap"),
+        ("Speech", "Konuşma"),
+        ("Start Speaking", "Konuşmayı Başlat"),
+        ("Stop Speaking", "Konuşmayı Durdur"),
+        ("View", "Görüntü"),
+        ("Enter Full Screen", "Tam Ekrana Geç"),
+        ("Window", "Pencere"),
+        ("Minimize", "Simge Durumuna Küçült"),
+        ("Zoom", "Büyüt/Küçült"),
+        ("Bring All to Front", "Tümünü Öne Getir"),
+        ("Help", "Yardım"),
+    ]
+
+    private func translateMenu(_ menu: NSMenu?, turkish: Bool) {
+        for item in menu?.items ?? [] {
+            if let pair = Self.menuTitles.first(where: { $0.english == item.title || $0.turkish == item.title }) {
+                item.title = turkish ? pair.turkish : pair.english
+                item.submenu?.title = item.title
+            }
+            // Servisler menüsünün içini macOS doldurur.
+            if item.submenu !== NSApp.servicesMenu {
+                translateMenu(item.submenu, turkish: turkish)
+            }
         }
     }
 

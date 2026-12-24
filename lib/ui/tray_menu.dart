@@ -1,4 +1,5 @@
 import 'package:tray_manager/tray_manager.dart';
+import '../l10n/strings.dart';
 import '../models/remote_config.dart';
 import '../services/session_manager.dart';
 
@@ -28,11 +29,13 @@ class TrayMenuManager with TrayListener {
   }
 
   Future<void> _rebuildMenu({bool force = false}) async {
+    final l = currentStrings;
     final remotes = session.remotes;
     // Yalnızca menüde görünen bilgiler değiştiyse yeniden kur (istatistik güncellemeleri sık gelir).
     final signature = [
       for (final r in remotes) '${r.id}:${r.name}:${r.isMounted}:${session.isLoading(r.id)}',
       'p${session.pendingUploadsTotal > 0}',
+      l.code,
     ].join('|');
     if (!force && signature == _lastSignature) return;
     _lastSignature = signature;
@@ -42,16 +45,16 @@ class TrayMenuManager with TrayListener {
 
     items.add(MenuItem(
       key: 'title',
-      label: mounted > 0 ? 'ZyDisk — $mounted sürücü bağlı' : 'ZyDisk',
+      label: mounted > 0 ? 'ZyDisk: ${l.drivesConnected(mounted)}' : 'ZyDisk',
       disabled: true,
     ));
     if (session.pendingUploadsTotal > 0) {
-      items.add(MenuItem(key: 'uploads', label: '↑ ${session.pendingUploadsTotal} dosya yükleniyor', disabled: true));
+      items.add(MenuItem(key: 'uploads', label: '↑ ${l.uploadingFiles(session.pendingUploadsTotal)}', disabled: true));
     }
     items.add(MenuItem.separator());
 
     if (remotes.isEmpty) {
-      items.add(MenuItem(key: 'no_remotes', label: 'Henüz bağlantı yok', disabled: true));
+      items.add(MenuItem(key: 'no_remotes', label: l.noConnections, disabled: true));
     } else {
       for (final r in remotes) {
         final loading = session.isLoading(r.id);
@@ -64,15 +67,15 @@ class TrayMenuManager with TrayListener {
       }
       if (mounted > 0) {
         items.add(MenuItem.separator());
-        items.add(MenuItem(key: 'unmount_all', label: 'Tümünü Ayır'));
+        items.add(MenuItem(key: 'unmount_all', label: l.ejectAll));
       }
     }
 
     items.add(MenuItem.separator());
-    items.add(MenuItem(key: 'open_window', label: 'ZyDisk\'i Aç'));
-    items.add(MenuItem(key: 'add_remote', label: 'Yeni Bağlantı…'));
+    items.add(MenuItem(key: 'open_window', label: l.openApp));
+    items.add(MenuItem(key: 'add_remote', label: '${l.newConnection}…'));
     items.add(MenuItem.separator());
-    items.add(MenuItem(key: 'quit', label: 'ZyDisk\'ten Çık'));
+    items.add(MenuItem(key: 'quit', label: l.quitApp));
 
     await trayManager.setContextMenu(Menu(items: items));
   }

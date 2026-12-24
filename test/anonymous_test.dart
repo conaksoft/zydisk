@@ -1,10 +1,13 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:raidrive_macos/l10n/strings.dart';
 import 'package:raidrive_macos/models/remote_config.dart';
 import 'package:raidrive_macos/services/config_builder.dart';
 import 'package:raidrive_macos/services/mounter.dart';
 
 void main() {
+  setUp(() => currentStrings = Strings.turkish);
+
   final hasRclone = File(Mounter.rcloneBin).existsSync();
 
   RemoteConfig anon(RemoteType type, {int port = 21}) => RemoteConfig(

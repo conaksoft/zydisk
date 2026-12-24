@@ -1,18 +1,55 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/strings.dart';
 import 'daemon_client.dart';
 
 /// Kullanıcı tercihleri.
-class AppSettings extends ChangeNotifier {
+class AppSettings extends ChangeNotifier with WidgetsBindingObserver {
   static const _kUnmountOnQuit = 'unmountOnQuit';
   static const _kCleanAppleDouble = 'cleanAppleDouble';
   static const _kRequireAuth = 'requireAuthForSecrets';
+  static const _kLanguage = 'language';
 
   bool unmountOnQuit = true;
   bool cleanAppleDouble = true;
   bool requireAuthForSecrets = true;
   bool launchAtLogin = false;
   bool biometryAvailable = false;
+  AppLanguage language = AppLanguage.auto;
+
+  /// Kurulum ekranı [load] çağrılmadan önce göründüğü için dil, uygulama çizilmeden okunur.
+  Future<void> loadLanguage() async {
+    WidgetsBinding.instance.addObserver(this);
+    final saved = (await SharedPreferences.getInstance()).getString(_kLanguage);
+    language = AppLanguage.values.asNameMap()[saved] ?? AppLanguage.auto;
+    _applyLanguage();
+  }
+
+  Future<void> setLanguage(AppLanguage v) async {
+    language = v;
+    _applyLanguage();
+    await (await SharedPreferences.getInstance()).setString(_kLanguage, v.name);
+  }
+
+  /// Etkin dili seçer. Otomatikte Mac'in birinci diline bakar.
+  void _applyLanguage() {
+    currentStrings = switch (language) {
+      AppLanguage.tr => Strings.turkish,
+      AppLanguage.en => Strings.english,
+      AppLanguage.auto => Strings.of(WidgetsBinding.instance.platformDispatcher.locale.languageCode),
+    };
+    notifyListeners();
+  }
+
+  /// macOS dil listesini uygulama başladıktan sonra da gönderebilir.
+  @override
+  void didChangeLocales(List<Locale>? locales) => _applyLanguage();
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -52,7 +89,7 @@ class AppSettings extends ChangeNotifier {
       return null;
     } catch (e) {
       notifyListeners();
-      return e.toString();
+      return DaemonClient.errorMessage(e)(currentStrings);
     }
   }
 
@@ -60,7 +97,11 @@ class AppSettings extends ChangeNotifier {
   Future<bool> authenticate(String reason, {bool force = false}) async {
     if (!requireAuthForSecrets && !force) return true;
     try {
-      return await DaemonClient.channel.invokeMethod<bool>('authenticate', {'reason': reason}) ?? false;
+      return await DaemonClient.channel.invokeMethod<bool>('authenticate', {
+            'reason': reason,
+            'usePassword': currentStrings.authUsePassword,
+          }) ??
+          false;
     } catch (_) {
       return false;
     }

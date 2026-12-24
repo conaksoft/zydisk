@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../l10n/strings.dart';
 import '../models/remote_config.dart';
 import '../services/app_settings.dart';
 import '../services/keychain_service.dart';
@@ -132,7 +133,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
     setState(() {
       _testing = false;
       _testOk = err == null;
-      _testResult = err ?? 'Bağlantı başarılı.';
+      _testResult = err ?? context.l10n.testSucceeded;
     });
   }
 
@@ -159,19 +160,19 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
     } catch (e) {
       if (mounted) {
         setState(() => _saving = false);
-        showToast(context, 'Kaydedilemedi: $e', error: true);
+        showToast(context, context.l10n.saveFailed(e), error: true);
       }
     }
   }
 
   Future<void> _revealSavedPassword() async {
     final settings = context.read<AppSettings>();
-    final ok = await settings.authenticate('kayıtlı parolayı göstermek', force: true);
+    final ok = await settings.authenticate(context.l10n.authShowPassword, force: true);
     if (!ok || !mounted) return;
     final pw = await KeychainService.getPassword(widget.existing!.id);
     if (!mounted) return;
     if (pw == null) {
-      showToast(context, 'Kayıtlı parola yok.', error: true);
+      showToast(context, context.l10n.noSavedPassword, error: true);
       return;
     }
     setState(() {
@@ -187,6 +188,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).maybePop(),
@@ -208,10 +210,10 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _section('Protokol', _buildTypeSelector()),
-                          _section('Bağlantı', _buildConnectionFields()),
-                          _section('Kimlik Doğrulama', _buildAuthFields()),
-                          _section('Seçenekler', _buildOptions()),
+                          _section(l.protocol, _buildTypeSelector()),
+                          _section(l.connection, _buildConnectionFields()),
+                          _section(l.authentication, _buildAuthFields()),
+                          _section(l.options, _buildOptions()),
                           if (_testResult != null) ...[
                             _TestResult(ok: _testOk, message: _testResult!),
                             const SizedBox(height: 16),
@@ -231,17 +233,18 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   }
 
   Widget _buildHeader() {
+    final l = context.l10n;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 24, 8),
       child: Row(
         children: [
           GhostIconButton(
             icon: Icons.arrow_back_rounded,
-            tooltip: 'Geri (Esc)',
+            tooltip: l.back,
             onPressed: () => Navigator.of(context).pop(),
           ),
           const SizedBox(width: 8),
-          Text(_isEdit ? 'Bağlantıyı Düzenle' : 'Yeni Bağlantı', style: AppTheme.text(18, weight: FontWeight.w700)),
+          Text(_isEdit ? l.editConnection : l.newConnection, style: AppTheme.text(18, weight: FontWeight.w700)),
         ],
       ),
     );
@@ -253,7 +256,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title.toUpperCase(),
+          Text(context.l10n.upper(title),
               style: AppTheme.text(11, weight: FontWeight.w600, color: AppTheme.textMuted).copyWith(letterSpacing: 0.8)),
           const SizedBox(height: 10),
           child,
@@ -305,6 +308,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   }
 
   Widget _buildConnectionFields() {
+    final l = context.l10n;
     final session = context.read<SessionManager>();
     final isS3 = _type == RemoteType.s3;
     return Column(
@@ -316,15 +320,15 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
               flex: 3,
               child: _field(
                 controller: _nameCtrl,
-                label: 'Sürücü adı',
-                hint: 'sunucum',
-                helper: 'Finder\'da /Volumes/<ad> olarak görünür',
+                label: l.driveName,
+                hint: l.driveNameHint,
+                helper: l.driveNameHelper,
                 validator: (v) {
                   final name = v?.trim() ?? '';
-                  if (name.isEmpty) return 'Ad gerekli';
-                  if (RegExp(r'[^a-zA-Z0-9_\-]').hasMatch(name)) return 'Yalnızca harf, rakam, - ve _';
-                  if (name.length > 64) return 'En fazla 64 karakter';
-                  if (session.isNameTaken(name, exceptId: widget.existing?.id)) return 'Bu ad zaten kullanılıyor';
+                  if (name.isEmpty) return l.nameRequired;
+                  if (RegExp(r'[^a-zA-Z0-9_\-]').hasMatch(name)) return l.nameInvalid;
+                  if (name.length > 64) return l.nameTooLong;
+                  if (session.isNameTaken(name, exceptId: widget.existing?.id)) return l.nameTaken;
                   return null;
                 },
               ),
@@ -334,8 +338,8 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
               flex: 2,
               child: _field(
                 controller: _pathCtrl,
-                label: isS3 ? 'Bucket / yol' : 'Uzak klasör',
-                hint: isS3 ? 'bucket/klasor' : '/var/www',
+                label: isS3 ? l.bucketPath : l.remoteFolder,
+                hint: isS3 ? l.bucketPathHint : '/var/www',
               ),
             ),
           ],
@@ -347,9 +351,9 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
             Expanded(
               child: _field(
                 controller: _hostCtrl,
-                label: isS3 ? 'Endpoint' : 'Sunucu',
-                hint: isS3 ? 's3.amazonaws.com' : 'ornek.com veya 192.168.1.10',
-                validator: (v) => v == null || v.trim().isEmpty ? 'Sunucu gerekli' : null,
+                label: isS3 ? 'Endpoint' : l.server,
+                hint: isS3 ? 's3.amazonaws.com' : l.serverHint,
+                validator: (v) => v == null || v.trim().isEmpty ? l.serverRequired : null,
               ),
             ),
             const SizedBox(width: 12),
@@ -363,7 +367,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 validator: (v) {
                   final p = int.tryParse(v ?? '');
-                  if (p == null || p < 1 || p > 65535) return 'Geçersiz';
+                  if (p == null || p < 1 || p > 65535) return l.portInvalid;
                   return null;
                 },
               ),
@@ -374,9 +378,9 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
           const SizedBox(height: 12),
           _field(
             controller: _userCtrl,
-            label: isS3 ? 'Access Key ID' : 'Kullanıcı adı',
+            label: isS3 ? 'Access Key ID' : l.username,
             hint: isS3 ? 'AKIA…' : 'ubuntu',
-            validator: (v) => v == null || v.trim().isEmpty ? 'Gerekli' : null,
+            validator: (v) => v == null || v.trim().isEmpty ? l.fieldRequired : null,
           ),
         ],
       ],
@@ -384,6 +388,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   }
 
   Widget _buildAuthFields() {
+    final l = context.l10n;
     final isS3 = _type == RemoteType.s3;
     final canUseKey = _type == RemoteType.sftp;
     final anonymous = _authMethod == AuthMethod.anonymous;
@@ -394,7 +399,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _Segmented(
-          options: [isS3 ? 'Erişim Anahtarı' : 'Parola', canUseKey ? 'SSH Anahtarı' : 'Anonim'],
+          options: [isS3 ? l.accessKey : l.password, canUseKey ? l.sshKey : l.anonymous],
           selected: _authMethod == AuthMethod.password ? 0 : 1,
           onChanged: (i) => setState(() {
             _authMethod = i == 0 ? AuthMethod.password : second;
@@ -407,16 +412,16 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
         else if (usingPassword)
           _field(
             controller: _passwordCtrl,
-            label: isS3 ? 'Secret Access Key' : 'Parola',
-            hint: _isEdit ? 'Değiştirmek istemiyorsanız boş bırakın' : null,
+            label: isS3 ? 'Secret Access Key' : l.password,
+            hint: _isEdit ? l.keepPasswordHint : null,
             obscureText: !_showPassword,
-            helper: 'Parolalar macOS Anahtar Zinciri\'nde saklanır, diske düz metin yazılmaz.',
+            helper: l.keychainNote,
             suffixIcon: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (_isEdit && _passwordCtrl.text.isEmpty)
                   Tooltip(
-                    message: 'Kayıtlı parolayı göster (Touch ID)',
+                    message: l.showSavedPassword,
                     child: IconButton(
                       icon: const Icon(Icons.fingerprint_rounded, size: 18),
                       color: AppTheme.textMuted,
@@ -431,18 +436,18 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
               ],
             ),
             onChanged: (_) => setState(() {}),
-            validator: _isEdit ? null : (v) => v == null || v.isEmpty ? 'Gerekli' : null,
+            validator: _isEdit ? null : (v) => v == null || v.isEmpty ? l.fieldRequired : null,
           )
         else
           _field(
             controller: _keyFileCtrl,
-            label: 'Özel anahtar dosyası',
+            label: l.privateKeyFile,
             hint: '~/.ssh/id_ed25519',
-            validator: (v) => v == null || v.trim().isEmpty ? 'Anahtar dosyası gerekli' : null,
+            validator: (v) => v == null || v.trim().isEmpty ? l.keyFileRequired : null,
             suffixIcon: IconButton(
               icon: const Icon(Icons.folder_open_rounded, size: 18),
               color: AppTheme.textMuted,
-              tooltip: 'Dosya seç',
+              tooltip: l.chooseFile,
               onPressed: _pickKeyFile,
             ),
           ),
@@ -451,6 +456,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   }
 
   Widget _buildOptions() {
+    final l = context.l10n;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () => setState(() => _autoMount = !_autoMount),
@@ -464,9 +470,8 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Açılışta otomatik bağlan', style: AppTheme.text(13, weight: FontWeight.w500)),
-                  Text('ZyDisk başladığında bu sürücü kendiliğinden bağlanır.',
-                      style: AppTheme.text(12, color: AppTheme.textMuted)),
+                  Text(l.connectAutomatically, style: AppTheme.text(13, weight: FontWeight.w500)),
+                  Text(l.connectAutomaticallyHint, style: AppTheme.text(12, color: AppTheme.textMuted)),
                 ],
               ),
             ),
@@ -477,6 +482,7 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
   }
 
   Widget _buildActions() {
+    final l = context.l10n;
     return Row(
       children: [
         OutlinedButton.icon(
@@ -484,16 +490,16 @@ class _AddRemoteWindowState extends State<AddRemoteWindow> {
           icon: _testing
               ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.network_check_rounded, size: 16),
-          label: Text(_testing ? 'Deneniyor…' : 'Bağlantıyı Test Et'),
+          label: Text(_testing ? l.testing : l.testConnection),
         ),
         const Spacer(),
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Vazgeç')),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l.cancel)),
         const SizedBox(width: 8),
         ElevatedButton(
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              : Text(_isEdit ? 'Güncelle' : 'Kaydet'),
+              : Text(_isEdit ? l.saveChanges : l.save),
         ),
       ],
     );
@@ -625,11 +631,7 @@ class _AnonymousNote extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              isS3
-                  ? 'Anahtar kullanılmaz. Yalnızca herkese açık (public) bucket\'lar okunabilir; '
-                      'çoğu sunucu anonim yazmaya izin vermez.'
-                  : 'Kullanıcı adı ve parola girilmez; sunucuya "anonymous" olarak bağlanılır. '
-                      'Sunucu anonim girişe izin vermiyorsa bağlantı başarısız olur.',
+              isS3 ? context.l10n.anonymousS3Note : context.l10n.anonymousFtpNote,
               style: AppTheme.text(12, color: AppTheme.textSecondary, height: 1.5),
             ),
           ),

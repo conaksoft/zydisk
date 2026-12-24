@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:raidrive_macos/l10n/strings.dart';
 import 'package:raidrive_macos/models/list_query.dart';
 import 'package:raidrive_macos/models/remote_config.dart';
 
@@ -6,6 +7,8 @@ RemoteConfig r(String id, String name, RemoteType type, {String host = 'h.com', 
     RemoteConfig(id: id, name: name, host: host, port: 22, user: 'u', type: type, isMounted: mounted);
 
 void main() {
+  setUp(() => currentStrings = Strings.turkish);
+
   // Eklenme sırası: web, yedek, Arsiv, ftp-site
   final remotes = [
     r('1', 'web', RemoteType.sftp, host: 'prod.example.com', mounted: true),
